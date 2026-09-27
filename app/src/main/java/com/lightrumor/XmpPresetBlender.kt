@@ -65,6 +65,53 @@ object XmpPresetBlender {
             res.isMonochrome = false
         }
 
+        // 6. HSL 8-Color Bands blending
+        for (i in 0 until 8) {
+            val baseBand = if (i < base.hslBands.size) base.hslBands[i] else HSLBandAdjust()
+            val presetBand = if (i < presetParams.hslBands.size) presetParams.hslBands[i] else HSLBandAdjust()
+            res.hslBands[i] = HSLBandAdjust(
+                hueShift = (baseBand.hueShift + presetBand.hueShift * t).coerceIn(-100.0f, 100.0f),
+                saturation = (baseBand.saturation + presetBand.saturation * t).coerceIn(-100.0f, 100.0f),
+                luminance = (baseBand.luminance + presetBand.luminance * t).coerceIn(-100.0f, 100.0f)
+            )
+        }
+
+        // 7. Split Toning blending
+        val bSt = base.splitToning
+        val pSt = presetParams.splitToning
+        res.splitToning = SplitToningParams(
+            highlightsHue = if (pSt.highlightsSat > 1e-3f) pSt.highlightsHue else bSt.highlightsHue,
+            highlightsSat = (bSt.highlightsSat + pSt.highlightsSat * t).coerceIn(0.0f, 100.0f),
+            shadowsHue = if (pSt.shadowsSat > 1e-3f) pSt.shadowsHue else bSt.shadowsHue,
+            shadowsSat = (bSt.shadowsSat + pSt.shadowsSat * t).coerceIn(0.0f, 100.0f),
+            balance = (bSt.balance + pSt.balance * t).coerceIn(-100.0f, 100.0f)
+        )
+
+        // 8. Primary Calibration blending
+        res.primaryRed = PrimaryCalibration(
+            hueShift = (base.primaryRed.hueShift + presetParams.primaryRed.hueShift * t).coerceIn(-100.0f, 100.0f),
+            saturationShift = (base.primaryRed.saturationShift + presetParams.primaryRed.saturationShift * t).coerceIn(-100.0f, 100.0f)
+        )
+        res.primaryGreen = PrimaryCalibration(
+            hueShift = (base.primaryGreen.hueShift + presetParams.primaryGreen.hueShift * t).coerceIn(-100.0f, 100.0f),
+            saturationShift = (base.primaryGreen.saturationShift + presetParams.primaryGreen.saturationShift * t).coerceIn(-100.0f, 100.0f)
+        )
+        res.primaryBlue = PrimaryCalibration(
+            hueShift = (base.primaryBlue.hueShift + presetParams.primaryBlue.hueShift * t).coerceIn(-100.0f, 100.0f),
+            saturationShift = (base.primaryBlue.saturationShift + presetParams.primaryBlue.saturationShift * t).coerceIn(-100.0f, 100.0f)
+        )
+
+        // 9. Tone Curve blending
+        if (presetParams.toneCurveLUT.size == 256) {
+            val blendedLUT = FloatArray(256)
+            for (i in 0 until 256) {
+                val baseVal = if (base.toneCurveLUT.size == 256) base.toneCurveLUT[i] else (i / 255.0f)
+                val presetVal = presetParams.toneCurveLUT[i]
+                blendedLUT[i] = (baseVal + (presetVal - baseVal) * t).coerceIn(0.0f, 1.0f)
+            }
+            res.toneCurveLUT = blendedLUT
+        }
+
         return res
     }
 }

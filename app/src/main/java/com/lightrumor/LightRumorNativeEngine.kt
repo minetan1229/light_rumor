@@ -129,48 +129,94 @@ object LightRumorNativeEngine {
             floatArrayOf(0.18f, 0.24f, 0.22f, 0.16f, 0.08f, 0.06f, 0.03f, 0.03f)
         }
 
-        // Pack mask layers into float array
+        // Pack mask layers into float array (using versioned stream format to transmit all 8 mask types & boolean ops)
         val maskFloats = if (masks.isNotEmpty()) {
-            val arr = FloatArray(masks.size * 16)
-            for (m in masks.indices) {
-                val mask = masks[m]
-                val offset = m * 16
-                arr[offset + 0] = when (mask.type) {
-                    MaskType.LINEAR_GRADIENT -> 0f
-                    MaskType.RADIAL_GRADIENT -> 1f
-                    MaskType.POLYGON_BEZIER -> 2f
-                    MaskType.BRUSH -> 3f
-                    MaskType.LUMINANCE_RANGE -> 4f
-                    MaskType.COLOR_RANGE -> 5f
-                    MaskType.DEPTH_MAP -> 6f
-                    MaskType.SOBEL_EDGE -> 7f
+            val list = mutableListOf<Float>()
+            list.add(99999.0f) // MASK_STREAM_MAGIC
+            list.add(masks.size.toFloat())
+            for (mask in masks) {
+                list.add(mask.type.id.toFloat())
+                list.add(mask.booleanOp.id.toFloat())
+                list.add(if (mask.enabled) 1.0f else 0.0f)
+                list.add(if (mask.inverted) 1.0f else 0.0f)
+                list.add(mask.opacity)
+
+                // 11 Local Adjustments
+                list.add(mask.adjustments.exposureEV)
+                list.add(mask.adjustments.contrast)
+                list.add(mask.adjustments.highlights)
+                list.add(mask.adjustments.shadows)
+                list.add(mask.adjustments.whites)
+                list.add(mask.adjustments.blacks)
+                list.add(mask.adjustments.kelvinOffset)
+                list.add(mask.adjustments.tintOffset)
+                list.add(mask.adjustments.saturation)
+                list.add(mask.adjustments.clarity)
+                list.add(mask.adjustments.dehaze)
+
+                // Type-specific geometry
+                when (mask.type) {
+                    MaskType.LINEAR_GRADIENT -> {
+                        list.add(mask.linearStartX)
+                        list.add(mask.linearStartY)
+                        list.add(mask.linearEndX)
+                        list.add(mask.linearEndY)
+                        list.add(mask.linearFeather)
+                    }
+                    MaskType.RADIAL_GRADIENT -> {
+                        list.add(mask.radialCenterX)
+                        list.add(mask.radialCenterY)
+                        list.add(mask.radialRadiusX)
+                        list.add(mask.radialRadiusY)
+                        list.add(mask.radialAngle)
+                        list.add(mask.radialFeather)
+                    }
+                    MaskType.POLYGON_BEZIER -> {
+                        list.add(0.02f) // polygonFeather
+                        list.add(mask.polygonVertices.size.toFloat())
+                        for (pt in mask.polygonVertices) {
+                            list.add(pt.x)
+                            list.add(pt.y)
+                        }
+                    }
+                    MaskType.BRUSH -> {
+                        list.add(mask.brushRadius)
+                        list.add(mask.brushFeather)
+                        list.add(mask.brushStrokes.size.toFloat())
+                        for (st in mask.brushStrokes) {
+                            list.add(st.x)
+                            list.add(st.y)
+                            list.add(st.radius)
+                            list.add(if (st.isEraser) 1.0f else 0.0f)
+                        }
+                    }
+                    MaskType.LUMINANCE_RANGE -> {
+                        list.add(mask.lumaMin)
+                        list.add(mask.lumaMax)
+                        list.add(mask.lumaFeather) // lumaFeatherLow
+                        list.add(mask.lumaFeather) // lumaFeatherHigh
+                    }
+                    MaskType.COLOR_RANGE -> {
+                        list.add(mask.colorTargetHue)
+                        list.add(mask.colorTargetSat)
+                        list.add(mask.colorTargetLum)
+                        list.add(mask.colorTolHue)
+                        list.add(mask.colorTolSat)
+                        list.add(mask.colorTolLum)
+                        list.add(0.2f) // feather
+                    }
+                    MaskType.DEPTH_MAP -> {
+                        list.add(mask.depthMin)
+                        list.add(mask.depthMax)
+                        list.add(0.15f) // depthFeather
+                    }
+                    MaskType.SOBEL_EDGE -> {
+                        list.add(mask.edgeThreshold)
+                        list.add(0.05f) // edgeFeather
+                    }
                 }
-                arr[offset + 1] = if (mask.enabled) 1f else 0f
-                arr[offset + 2] = if (mask.inverted) 1f else 0f
-                arr[offset + 3] = mask.opacity
-                if (mask.type == MaskType.LINEAR_GRADIENT) {
-                    arr[offset + 4] = mask.linearStartX
-                    arr[offset + 5] = mask.linearStartY
-                    arr[offset + 6] = mask.linearEndX
-                    arr[offset + 7] = mask.linearEndY
-                    arr[offset + 8] = mask.linearFeather
-                    arr[offset + 9] = 0f
-                } else {
-                    arr[offset + 4] = mask.radialCenterX
-                    arr[offset + 5] = mask.radialCenterY
-                    arr[offset + 6] = mask.radialRadiusX
-                    arr[offset + 7] = mask.radialRadiusY
-                    arr[offset + 8] = mask.radialAngle
-                    arr[offset + 9] = mask.radialFeather
-                }
-                arr[offset + 10] = mask.adjustments.exposureEV
-                arr[offset + 11] = mask.adjustments.contrast
-                arr[offset + 12] = mask.adjustments.highlights
-                arr[offset + 13] = mask.adjustments.shadows
-                arr[offset + 14] = mask.adjustments.saturation
-                arr[offset + 15] = mask.adjustments.clarity
             }
-            arr
+            list.toFloatArray()
         } else null
 
         return try {
@@ -559,14 +605,35 @@ object LightRumorNativeEngine {
         applySharpening: Boolean,
         sharpeningAmount: Float,
         enableWatermark: Boolean,
-        watermarkText: String
+        watermarkText: String,
+        params: DevelopmentParams = DevelopmentParams()
     ): Boolean {
         if (!isAvailable) return false
-        return try {
-            nativeProcessRawMultiRecipe(inputPath, outputPath, format, colorSpace, quality, maxDimension, applySharpening, sharpeningAmount, enableWatermark, watermarkText)
-        } catch (e: Throwable) {
-            false
+        val devParams = params.deepCopy().apply {
+            this.outputColorSpace = when (colorSpace) {
+                1 -> ColorSpace.AdobeRGB
+                2 -> ColorSpace.DisplayP3
+                3 -> ColorSpace.LinearSRGB
+                else -> ColorSpace.sRGB
+            }
+            if (applySharpening) {
+                this.sharpeningAmount = sharpeningAmount
+            }
         }
+        val config = ExportConfig(
+            format = when (format) {
+                1 -> ExportFormat.TIFF16
+                2 -> ExportFormat.TIFF8
+                3 -> ExportFormat.LinearDNG
+                4 -> ExportFormat.WebP
+                else -> ExportFormat.JPEG
+            },
+            jpegQuality = quality,
+            maxLongEdge = maxDimension,
+            enableWatermark = enableWatermark,
+            watermarkText = watermarkText
+        )
+        return exportPhoto(inputPath, outputPath, config, devParams)
     }
 }
 

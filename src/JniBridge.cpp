@@ -372,65 +372,179 @@ jboolean Impl_nativeProcessRaw(
         params.geometry.distortion = jDistortion;
 
         // Unpack mask layers if provided
-        // Format per mask (16 floats):
-        // [0]: type (0: Radial, 1: Linear, 2: Polygon, 3: Brush, 4: Luma, 5: Color, 6: Depth, 7: Sobel)
-        // [1]: enabled (1.0 or 0.0)
-        // [2]: inverted (1.0 or 0.0)
-        // [3]: opacity
-        // [4]: param0 (radialCenterX / linearStartX)
-        // [5]: param1 (radialCenterY / linearStartY)
-        // [6]: param2 (radialRadiusX / linearEndX)
-        // [7]: param3 (radialRadiusY / linearEndY)
-        // [8]: param4 (radialAngle / linearFeather)
-        // [9]: param5 (radialFeather)
-        // [10]: local exposureEV
-        // [11]: local contrast
-        // [12]: local highlights
-        // [13]: local shadows
-        // [14]: local saturation
-        // [15]: local clarity
+        // Supports full stream format (magic 99999.0f) for all 8 mask types and legacy 16-float blocks
         if (jMaskData) {
             jsize maskFloats = env->GetArrayLength(jMaskData);
-            if (maskFloats >= 16) {
+            if (maskFloats >= 2) {
                 JniArrayGuard<jfloatArray, jfloat> maskGuard(env, jMaskData);
                 if (maskGuard) {
                     const jfloat* mData = maskGuard.get();
-                    size_t numMasks = static_cast<size_t>(maskFloats / 16);
-                    for (size_t m = 0; m < numMasks; ++m) {
-                        const jfloat* mPtr = &mData[m * 16];
-                        if (mPtr[1] < 0.5f) continue; // disabled
+                    if (mData[0] == 99999.0f) {
+                        // Stream format: [0]=99999, [1]=numMasks
+                        size_t numMasks = static_cast<size_t>(mData[1]);
+                        size_t offset = 2;
+                        for (size_t m = 0; m < numMasks && offset + 16 <= static_cast<size_t>(maskFloats); ++m) {
+                            light_rumor::MaskLayer layer;
+                            layer.id = "mask_" + std::to_string(m);
+                            layer.name = "Layer " + std::to_string(m + 1);
 
-                        light_rumor::MaskLayer layer;
-                        layer.id = "mask_" + std::to_string(m);
-                        layer.name = "Layer " + std::to_string(m + 1);
-                        layer.enabled = true;
-                        layer.inverted = (mPtr[2] > 0.5f);
-                        layer.opacity = std::clamp(mPtr[3], 0.0f, 1.0f);
+                            int typeInt = static_cast<int>(mData[offset + 0]);
+                            int boolOpInt = static_cast<int>(mData[offset + 1]);
+                            layer.type = static_cast<light_rumor::MaskType>(typeInt);
+                            layer.booleanOp = static_cast<light_rumor::BooleanOp>(boolOpInt);
+                            layer.enabled = (mData[offset + 2] > 0.5f);
+                            layer.inverted = (mData[offset + 3] > 0.5f);
+                            layer.opacity = std::clamp(mData[offset + 4], 0.0f, 1.0f);
 
-                        int typeInt = static_cast<int>(mPtr[0]);
-                        layer.type = static_cast<light_rumor::MaskType>(typeInt);
+                            layer.adjustments.exposureEV = mData[offset + 5];
+                            layer.adjustments.contrast = mData[offset + 6];
+                            layer.adjustments.highlights = mData[offset + 7];
+                            layer.adjustments.shadows = mData[offset + 8];
+                            layer.adjustments.whites = mData[offset + 9];
+                            layer.adjustments.blacks = mData[offset + 10];
+                            layer.adjustments.kelvinOffset = mData[offset + 11];
+                            layer.adjustments.tintOffset = mData[offset + 12];
+                            layer.adjustments.saturation = mData[offset + 13];
+                            layer.adjustments.clarity = mData[offset + 14];
+                            layer.adjustments.dehaze = mData[offset + 15];
 
-                        if (layer.type == light_rumor::MaskType::LinearGradient) {
-                            layer.linearStart = {mPtr[4], mPtr[5]};
-                            layer.linearEnd = {mPtr[6], mPtr[7]};
-                            layer.linearFeather = std::clamp(mPtr[8], 0.0f, 1.0f);
-                        } else {
-                            // Radial / Elliptical default
-                            layer.radialCenter = {mPtr[4], mPtr[5]};
-                            layer.radialRadiusX = std::max(0.001f, mPtr[6]);
-                            layer.radialRadiusY = std::max(0.001f, mPtr[7]);
-                            layer.radialAngle = mPtr[8];
-                            layer.radialFeather = std::clamp(mPtr[9], 0.0f, 1.0f);
+                            offset += 16;
+
+                            switch (layer.type) {
+                                case light_rumor::MaskType::LinearGradient: {
+                                    if (offset + 5 <= static_cast<size_t>(maskFloats)) {
+                                        layer.linearStart = {mData[offset + 0], mData[offset + 1]};
+                                        layer.linearEnd = {mData[offset + 2], mData[offset + 3]};
+                                        layer.linearFeather = std::clamp(mData[offset + 4], 0.0f, 1.0f);
+                                        offset += 5;
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::RadialGradient: {
+                                    if (offset + 6 <= static_cast<size_t>(maskFloats)) {
+                                        layer.radialCenter = {mData[offset + 0], mData[offset + 1]};
+                                        layer.radialRadiusX = std::max(0.001f, mData[offset + 2]);
+                                        layer.radialRadiusY = std::max(0.001f, mData[offset + 3]);
+                                        layer.radialAngle = mData[offset + 4];
+                                        layer.radialFeather = std::clamp(mData[offset + 5], 0.0f, 1.0f);
+                                        offset += 6;
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::PolygonBezier: {
+                                    if (offset + 2 <= static_cast<size_t>(maskFloats)) {
+                                        layer.polygonFeather = mData[offset + 0];
+                                        size_t numVerts = static_cast<size_t>(mData[offset + 1]);
+                                        offset += 2;
+                                        for (size_t v = 0; v < numVerts && offset + 2 <= static_cast<size_t>(maskFloats); ++v) {
+                                            layer.polygonVertices.push_back({mData[offset + 0], mData[offset + 1]});
+                                            offset += 2;
+                                        }
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::Brush: {
+                                    if (offset + 3 <= static_cast<size_t>(maskFloats)) {
+                                        layer.brushBaseRadius = mData[offset + 0];
+                                        layer.brushFeather = mData[offset + 1];
+                                        size_t numStrokes = static_cast<size_t>(mData[offset + 2]);
+                                        offset += 3;
+                                        for (size_t s = 0; s < numStrokes && offset + 4 <= static_cast<size_t>(maskFloats); ++s) {
+                                            light_rumor::BrushStrokePoint pt;
+                                            pt.x = mData[offset + 0];
+                                            pt.y = mData[offset + 1];
+                                            pt.radius = mData[offset + 2];
+                                            pt.isEraser = (mData[offset + 3] > 0.5f);
+                                            layer.brushStrokes.push_back(pt);
+                                            offset += 4;
+                                        }
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::LuminanceRange: {
+                                    if (offset + 4 <= static_cast<size_t>(maskFloats)) {
+                                        layer.lumaMin = mData[offset + 0];
+                                        layer.lumaMax = mData[offset + 1];
+                                        layer.lumaFeatherLow = mData[offset + 2];
+                                        layer.lumaFeatherHigh = mData[offset + 3];
+                                        offset += 4;
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::ColorRange: {
+                                    if (offset + 7 <= static_cast<size_t>(maskFloats)) {
+                                        layer.colorTargetHue = mData[offset + 0];
+                                        layer.colorTargetSat = mData[offset + 1];
+                                        layer.colorTargetLum = mData[offset + 2];
+                                        layer.colorTolHue = mData[offset + 3];
+                                        layer.colorTolSat = mData[offset + 4];
+                                        layer.colorTolLum = mData[offset + 5];
+                                        layer.colorFeather = mData[offset + 6];
+                                        offset += 7;
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::DepthMap: {
+                                    if (offset + 3 <= static_cast<size_t>(maskFloats)) {
+                                        layer.depthMin = mData[offset + 0];
+                                        layer.depthMax = mData[offset + 1];
+                                        layer.depthFeather = mData[offset + 2];
+                                        offset += 3;
+                                    }
+                                    break;
+                                }
+                                case light_rumor::MaskType::SobelEdge: {
+                                    if (offset + 2 <= static_cast<size_t>(maskFloats)) {
+                                        layer.edgeThreshold = mData[offset + 0];
+                                        layer.edgeFeather = mData[offset + 1];
+                                        offset += 2;
+                                    }
+                                    break;
+                                }
+                            }
+
+                            if (layer.enabled) {
+                                params.maskLayers.push_back(layer);
+                            }
                         }
+                    } else if (maskFloats >= 16) {
+                        // Legacy 16-float fallback
+                        size_t numMasks = static_cast<size_t>(maskFloats / 16);
+                        for (size_t m = 0; m < numMasks; ++m) {
+                            const jfloat* mPtr = &mData[m * 16];
+                            if (mPtr[1] < 0.5f) continue; // disabled
 
-                        layer.adjustments.exposureEV = mPtr[10];
-                        layer.adjustments.contrast = mPtr[11];
-                        layer.adjustments.highlights = mPtr[12];
-                        layer.adjustments.shadows = mPtr[13];
-                        layer.adjustments.saturation = mPtr[14];
-                        layer.adjustments.clarity = mPtr[15];
+                            light_rumor::MaskLayer layer;
+                            layer.id = "mask_" + std::to_string(m);
+                            layer.name = "Layer " + std::to_string(m + 1);
+                            layer.enabled = true;
+                            layer.inverted = (mPtr[2] > 0.5f);
+                            layer.opacity = std::clamp(mPtr[3], 0.0f, 1.0f);
 
-                        params.maskLayers.push_back(layer);
+                            int typeInt = static_cast<int>(mPtr[0]);
+                            layer.type = static_cast<light_rumor::MaskType>(typeInt);
+
+                            if (layer.type == light_rumor::MaskType::LinearGradient) {
+                                layer.linearStart = {mPtr[4], mPtr[5]};
+                                layer.linearEnd = {mPtr[6], mPtr[7]};
+                                layer.linearFeather = std::clamp(mPtr[8], 0.0f, 1.0f);
+                            } else {
+                                layer.radialCenter = {mPtr[4], mPtr[5]};
+                                layer.radialRadiusX = std::max(0.001f, mPtr[6]);
+                                layer.radialRadiusY = std::max(0.001f, mPtr[7]);
+                                layer.radialAngle = mPtr[8];
+                                layer.radialFeather = std::clamp(mPtr[9], 0.0f, 1.0f);
+                            }
+
+                            layer.adjustments.exposureEV = mPtr[10];
+                            layer.adjustments.contrast = mPtr[11];
+                            layer.adjustments.highlights = mPtr[12];
+                            layer.adjustments.shadows = mPtr[13];
+                            layer.adjustments.saturation = mPtr[14];
+                            layer.adjustments.clarity = mPtr[15];
+
+                            params.maskLayers.push_back(layer);
+                        }
                     }
                 }
             }
