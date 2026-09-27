@@ -10,6 +10,8 @@
 
 namespace lightrumor {
 
+struct LensProfile;
+
 class ExportPipeline {
 public:
     ExportPipeline();
@@ -35,7 +37,8 @@ public:
                                   int32_t tileOriginX = 0,
                                   int32_t tileOriginY = 0,
                                   int32_t fullWidth = -1,
-                                  int32_t fullHeight = -1);
+                                  int32_t fullHeight = -1,
+                                  const LensProfile* lensProfile = nullptr);
 
     // Apply color space transfer function (OETF) and TPDF dithering to 8-bit RGBA
     static void quantizeTo8Bit(const std::vector<FloatRGBA>& linearTile,

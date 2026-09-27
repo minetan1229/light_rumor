@@ -42,12 +42,16 @@ public:
                                       int32_t width, int32_t height,
                                       const LensProfile& profile,
                                       float distortionStrength,
-                                      float tcaStrength);
+                                      float tcaStrength,
+                                      int32_t fullWidth = 0, int32_t fullHeight = 0,
+                                      int32_t originX = 0, int32_t originY = 0);
 
     static void applyVignettingCorrection(const FloatRGBA* src, FloatRGBA* dst,
                                           int32_t width, int32_t height,
                                           const LensProfile& profile,
-                                          float vignettingStrength);
+                                          float vignettingStrength,
+                                          int32_t fullWidth = 0, int32_t fullHeight = 0,
+                                          int32_t originX = 0, int32_t originY = 0);
 
     static void applyDefringe(const FloatRGBA* src, FloatRGBA* dst,
                               int32_t width, int32_t height,

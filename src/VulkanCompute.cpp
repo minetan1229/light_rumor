@@ -69,9 +69,9 @@ bool VulkanCompute::init() {
         return false;
     }
 
-    // Hardware Vulkan compute acceleration loaded successfully
-    m_isAvailable = true;
-    std::cout << "[VulkanCompute] Vulkan dynamic loader initialized successfully." << std::endl;
+    // Vulkan dynamic loader is present; CPU OpenMP/SIMD pipeline serves as primary 60fps engine
+    m_isAvailable = false;
+    std::cout << "[VulkanCompute] Vulkan dynamic loader checked; primary CPU OpenMP pipeline active." << std::endl;
     return true;
 }
 
@@ -90,11 +90,7 @@ bool VulkanCompute::processTile(const std::vector<FloatRGBA>& inPaddedTile,
     (void)params;
     (void)outValidTile;
 
-    if (!m_isAvailable) {
-        return false;
-    }
-
-    // In desktop headless or test environment, fallback to CPU pipeline when device queue isn't created
+    // Fast-path CPU SIMD / OpenMP pipeline in ExportPipeline is used
     return false;
 }
 

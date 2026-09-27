@@ -158,7 +158,9 @@ void LensfunIntegration::applyDistortionAndTCA(const FloatRGBA* src, FloatRGBA* 
                                               int32_t width, int32_t height,
                                               const LensProfile& profile,
                                               float distortionStrength,
-                                              float tcaStrength) {
+                                              float tcaStrength,
+                                              int32_t fullWidth, int32_t fullHeight,
+                                              int32_t originX, int32_t originY) {
     if (!src || !dst || width <= 0 || height <= 0) return;
 
     float k1 = profile.k1 * (distortionStrength * 0.01f);
@@ -166,16 +168,18 @@ void LensfunIntegration::applyDistortionAndTCA(const FloatRGBA* src, FloatRGBA* 
     float tcaR = profile.tcaRed * (tcaStrength * 0.01f);
     float tcaB = profile.tcaBlue * (tcaStrength * 0.01f);
 
-    float cx = width * 0.5f;
-    float cy = height * 0.5f;
+    int32_t fullW = (fullWidth > 0) ? fullWidth : width;
+    int32_t fullH = (fullHeight > 0) ? fullHeight : height;
+    float cx = fullW * 0.5f;
+    float cy = fullH * 0.5f;
     float maxR = std::sqrt(cx * cx + cy * cy);
     float invMaxR = 1.0f / maxR;
 
     #pragma omp parallel for schedule(static)
     for (int32_t y = 0; y < height; ++y) {
-        float dy = y - cy;
+        float dy = (originY + y) - cy;
         for (int32_t x = 0; x < width; ++x) {
-            float dx = x - cx;
+            float dx = (originX + x) - cx;
             float rNorm = std::sqrt(dx * dx + dy * dy) * invMaxR;
             float rNorm2 = rNorm * rNorm;
             float rNorm4 = rNorm2 * rNorm2;
@@ -183,19 +187,27 @@ void LensfunIntegration::applyDistortionAndTCA(const FloatRGBA* src, FloatRGBA* 
             // Distortion factor: r_src = r_dst * (1 + k1*r^2 + k2*r^4)
             float distFactor = 1.0f + k1 * rNorm2 + k2 * rNorm4;
 
-            // Base distorted coordinate (Green channel reference)
-            float srcX_G = cx + dx * distFactor;
-            float srcY_G = cy + dy * distFactor;
+            // Base distorted coordinate in full-frame coordinates
+            float fullSrcX_G = cx + dx * distFactor;
+            float fullSrcY_G = cy + dy * distFactor;
 
             // TCA scaling on Red and Blue
             float factorR = distFactor * (1.0f + tcaR * rNorm2);
             float factorB = distFactor * (1.0f + tcaB * rNorm2);
 
-            float srcX_R = cx + dx * factorR;
-            float srcY_R = cy + dy * factorR;
+            float fullSrcX_R = cx + dx * factorR;
+            float fullSrcY_R = cy + dy * factorR;
 
-            float srcX_B = cx + dx * factorB;
-            float srcY_B = cy + dy * factorB;
+            float fullSrcX_B = cx + dx * factorB;
+            float fullSrcY_B = cy + dy * factorB;
+
+            // Map back to tile buffer local coordinates
+            float srcX_G = fullSrcX_G - originX;
+            float srcY_G = fullSrcY_G - originY;
+            float srcX_R = fullSrcX_R - originX;
+            float srcY_R = fullSrcY_R - originY;
+            float srcX_B = fullSrcX_B - originX;
+            float srcY_B = fullSrcY_B - originY;
 
             float rSample = sampleBilinearChannel(src, width, height, srcX_R, srcY_R, 0);
             float gSample = sampleBilinearChannel(src, width, height, srcX_G, srcY_G, 1);
@@ -210,22 +222,26 @@ void LensfunIntegration::applyDistortionAndTCA(const FloatRGBA* src, FloatRGBA* 
 void LensfunIntegration::applyVignettingCorrection(const FloatRGBA* src, FloatRGBA* dst,
                                                   int32_t width, int32_t height,
                                                   const LensProfile& profile,
-                                                  float vignettingStrength) {
+                                                  float vignettingStrength,
+                                                  int32_t fullWidth, int32_t fullHeight,
+                                                  int32_t originX, int32_t originY) {
     if (!src || !dst || width <= 0 || height <= 0) return;
 
     float v1 = profile.v1 * (vignettingStrength * 0.01f);
     float v2 = profile.v2 * (vignettingStrength * 0.01f);
 
-    float cx = width * 0.5f;
-    float cy = height * 0.5f;
+    int32_t fullW = (fullWidth > 0) ? fullWidth : width;
+    int32_t fullH = (fullHeight > 0) ? fullHeight : height;
+    float cx = fullW * 0.5f;
+    float cy = fullH * 0.5f;
     float maxR = std::sqrt(cx * cx + cy * cy);
     float invMaxR = 1.0f / maxR;
 
     #pragma omp parallel for schedule(static)
     for (int32_t y = 0; y < height; ++y) {
-        float dy = y - cy;
+        float dy = (originY + y) - cy;
         for (int32_t x = 0; x < width; ++x) {
-            float dx = x - cx;
+            float dx = (originX + x) - cx;
             float rNorm = std::sqrt(dx * dx + dy * dy) * invMaxR;
             float rNorm2 = rNorm * rNorm;
             float rNorm4 = rNorm2 * rNorm2;
