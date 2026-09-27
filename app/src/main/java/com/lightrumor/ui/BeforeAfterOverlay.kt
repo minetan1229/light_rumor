@@ -502,64 +502,6 @@ fun BeforeAfterOverlay(
             )
         }
 
-        } // photoZoomModifier Box の閉じ括弧
-
-        // マスクが0件の時のクイック追加案内
-        if (isMaskMode && maskLayers.isEmpty()) {
-            MaskEmptyQuickBar(
-                brushRadius = brushRadius,
-                onAddMask = { newLayer ->
-                    onMaskLayersChange?.invoke(listOf(newLayer))
-                },
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
-        }
-
-        // マスクモード時のインタラクティブ入力（2本指ピンチズーム・パン ＆ 1本指ペン描画/ピン移動）
-        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
-            MaskGestureOverlay(
-                activeBitmap = activeBitmap,
-                currentActiveLayer = currentActiveLayer,
-                selectedMaskIndex = selectedMaskIndex,
-                localMaskLayers = localMaskLayers,
-                zoomScale = zoomScale,
-                panOffset = panOffset,
-                isEraserMode = isEraserMode,
-                brushRadius = brushRadius,
-                inProgressStrokes = inProgressStrokes,
-                onZoomPanChange = { newScale, newPan ->
-                    zoomScale = newScale
-                    panOffset = newPan
-                },
-                onLayersUpdate = { updatedLayers ->
-                    localMaskLayers = updatedLayers
-                    onMaskLayersChange?.invoke(updatedLayers)
-                }
-            )
-        }
-
-        // Bottom-left Mask Overlay Control HUD (表示モード・ルビ色・ブラシ設定・全消去)
-        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
-            MaskFloatingHud(
-                maskDisplayMode = maskDisplayMode,
-                onMaskDisplayModeChange = { maskDisplayMode = it },
-                overlayColor = overlayColor,
-                onOverlayColorChange = { overlayColor = it },
-                currentActiveLayer = currentActiveLayer,
-                isEraserMode = isEraserMode,
-                onEraserModeToggle = { isEraserMode = !isEraserMode },
-                brushRadius = brushRadius,
-                onBrushRadiusChange = { brushRadius = it },
-                onClearBrushStrokes = {
-                    val updatedLayers = localMaskLayers.mapIndexed { idx, l ->
-                        if (idx == selectedMaskIndex) l.copy(brushStrokes = emptyList()) else l
-                    }
-                    localMaskLayers = updatedLayers
-                    onMaskLayersChange?.invoke(updatedLayers)
-                },
-                modifier = Modifier.align(Alignment.BottomStart)
-            )
-        }
 
             // -----------------------------------------------------------------
             // COMPOSITION GUIDES & CROP RETICLE OVERLAY
@@ -681,6 +623,64 @@ fun BeforeAfterOverlay(
                 }
             }
         }
+
+        // マスクが0件の時のクイック追加案内
+        if (isMaskMode && maskLayers.isEmpty()) {
+            MaskEmptyQuickBar(
+                brushRadius = brushRadius,
+                onAddMask = { newLayer ->
+                    onMaskLayersChange?.invoke(listOf(newLayer))
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+
+        // マスクモード時のインタラクティブ入力（2本指ピンチズーム・パン ＆ 1本指ペン描画/ピン移動）
+        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
+            MaskGestureOverlay(
+                activeBitmap = activeBitmap,
+                currentActiveLayer = currentActiveLayer,
+                selectedMaskIndex = selectedMaskIndex,
+                localMaskLayers = localMaskLayers,
+                zoomScale = zoomScale,
+                panOffset = panOffset,
+                isEraserMode = isEraserMode,
+                brushRadius = brushRadius,
+                inProgressStrokes = inProgressStrokes,
+                onZoomPanChange = { newScale, newPan ->
+                    zoomScale = newScale
+                    panOffset = newPan
+                },
+                onLayersUpdate = { updatedLayers ->
+                    localMaskLayers = updatedLayers
+                    onMaskLayersChange?.invoke(updatedLayers)
+                }
+            )
+        }
+
+        // Bottom-left Mask Overlay Control HUD (表示モード・ルビ色・ブラシ設定・全消去)
+        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
+            MaskFloatingHud(
+                maskDisplayMode = maskDisplayMode,
+                onMaskDisplayModeChange = { maskDisplayMode = it },
+                overlayColor = overlayColor,
+                onOverlayColorChange = { overlayColor = it },
+                currentActiveLayer = currentActiveLayer,
+                isEraserMode = isEraserMode,
+                onEraserModeToggle = { isEraserMode = !isEraserMode },
+                brushRadius = brushRadius,
+                onBrushRadiusChange = { brushRadius = it },
+                onClearBrushStrokes = {
+                    val updatedLayers = localMaskLayers.mapIndexed { idx, l ->
+                        if (idx == selectedMaskIndex) l.copy(brushStrokes = emptyList()) else l
+                    }
+                    localMaskLayers = updatedLayers
+                    onMaskLayersChange?.invoke(updatedLayers)
+                },
+                modifier = Modifier.align(Alignment.BottomStart)
+            )
+        }
+
 
         // Hold-to-compare banner
         if (isHoldBefore) {
