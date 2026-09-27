@@ -257,6 +257,52 @@ class EditHistoryCatalog(context: Context) {
         getRecentEntries()
     }
 
+    /**
+     * 最近の編集履歴から特定のURIのエントリを削除する。
+     */
+    @Synchronized
+    fun removeRecentEntry(uri: String): Boolean {
+        val currentEntries = getRecentEntries().toMutableList()
+        val removed = currentEntries.removeAll { it.uri == uri }
+        if (removed) {
+            val jsonArray = JSONArray()
+            for (entry in currentEntries) {
+                jsonArray.put(entryToJson(entry))
+            }
+            prefs.edit().putString(KEY_HISTORY, jsonArray.toString()).apply()
+        }
+        return removed
+    }
+
+    /**
+     * 最近の編集履歴から複数のURIのエントリを一括削除する。
+     */
+    @Synchronized
+    fun removeRecentEntries(uris: Collection<String>): Int {
+        if (uris.isEmpty()) return 0
+        val uriSet = uris.toSet()
+        val currentEntries = getRecentEntries().toMutableList()
+        val initialSize = currentEntries.size
+        currentEntries.removeAll { it.uri in uriSet }
+        val removedCount = initialSize - currentEntries.size
+        if (removedCount > 0) {
+            val jsonArray = JSONArray()
+            for (entry in currentEntries) {
+                jsonArray.put(entryToJson(entry))
+            }
+            prefs.edit().putString(KEY_HISTORY, jsonArray.toString()).apply()
+        }
+        return removedCount
+    }
+
+    /**
+     * 最近の編集履歴を全消去する。
+     */
+    @Synchronized
+    fun clearRecentEntries() {
+        prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
     @Synchronized
     fun getEntryForUri(uri: String): CatalogEntry? {
         val storeMap = getAllStoreMap()

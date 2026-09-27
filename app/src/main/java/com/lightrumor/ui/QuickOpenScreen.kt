@@ -55,18 +55,23 @@ fun QuickOpenScreen(
     onOpenMultiplePhotos: () -> Unit,
     devicePhotos: List<PhotoItem>,
     recentItems: List<PhotoItem>,
-    onOpenBatch: (List<PhotoItem>) -> Unit
+    onOpenBatch: (List<PhotoItem>) -> Unit,
+    onDeleteRecentItems: ((List<String>) -> Unit)? = null
 ) {
     var selectedTab by remember { mutableStateOf(if (hasPermission && devicePhotos.isNotEmpty()) CollectionTab.DevicePhotos else CollectionTab.RecentEdits) }
     var selectedItemUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var sortOrder by remember { mutableStateOf(PhotoSortOrder.DATE_DESC) }
 
     LightRumorTheme(isDark = true) {
         val colors = LightRumorTheme.colors
 
-        // 現在のタブに応じた表示対象リスト
-        val currentList = when (selectedTab) {
+        // 現在のタブに応じた表示対象リスト（選択されたソート順で並び替え）
+        val baseList = when (selectedTab) {
             CollectionTab.DevicePhotos -> devicePhotos
             CollectionTab.RecentEdits -> recentItems
+        }
+        val currentList = remember(baseList, sortOrder) {
+            baseList.sortedByOrder(sortOrder)
         }
 
         Box(
@@ -169,6 +174,47 @@ fun QuickOpenScreen(
                                 text = if (selectedItemUris.size == currentList.size) "全解除" else "すべて選択",
                                 style = LightRumorTheme.typography.Button,
                                 color = colors.accentAmber
+                            )
+                        }
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // 2.5 SORT SELECTOR BAR (日付 / 星順 / 名前順)
+                // -------------------------------------------------------------
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceElevated.copy(alpha = 0.5f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "並び順:",
+                        style = LightRumorTheme.typography.MicroIndex,
+                        color = colors.textTertiary
+                    )
+                    PhotoSortOrder.entries.forEach { order ->
+                        val isSortSelected = (sortOrder == order)
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (isSortSelected) colors.accentAmber.copy(alpha = 0.2f) else colors.surface,
+                                    LightRumorShapes.SharpSquare
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSortSelected) colors.accentAmber else colors.borderSubtle,
+                                    LightRumorShapes.SharpSquare
+                                )
+                                .clickable { sortOrder = order }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = order.label,
+                                style = LightRumorTheme.typography.Badge,
+                                color = if (isSortSelected) colors.accentAmber else colors.textSecondary
                             )
                         }
                     }
@@ -307,37 +353,60 @@ fun QuickOpenScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
                                     text = "${selectedItemUris.size} 枚の写真を選択中",
                                     style = LightRumorTheme.typography.Header,
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = "RAW現像・選別スタジオで開きます",
+                                    text = if (selectedTab == CollectionTab.RecentEdits) "履歴削除または現像スタジオで開きます" else "RAW現像・選別スタジオで開きます",
                                     style = LightRumorTheme.typography.Caption,
                                     color = colors.textSecondary
                                 )
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .background(colors.accentAmber, LightRumorShapes.Button)
-                                    .clickable {
-                                        // 全体（端末写真および最近の編集の両方）から選択されたアイテムを過不足なく収集
-                                        val allKnown = (devicePhotos + recentItems).distinctBy { it.uri.toString() }
-                                        val selectedPhotos = allKnown.filter { selectedItemUris.contains(it.uri.toString()) }
-                                        if (selectedPhotos.isNotEmpty()) {
-                                            onOpenBatch(selectedPhotos)
-                                        }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // 最近の編集タブの場合、履歴からの削除ボタンを表示
+                                if (selectedTab == CollectionTab.RecentEdits && onDeleteRecentItems != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(colors.surfaceElevated, LightRumorShapes.Button)
+                                            .border(1.dp, colors.accentRed, LightRumorShapes.Button)
+                                            .clickable {
+                                                val toDelete = selectedItemUris.toList()
+                                                onDeleteRecentItems(toDelete)
+                                                selectedItemUris = emptySet()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "履歴から削除",
+                                            style = LightRumorTheme.typography.Button,
+                                            color = colors.accentRed
+                                        )
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 9.dp)
-                            ) {
-                                Text(
-                                    text = "まとめて開く (${selectedItemUris.size})",
-                                    style = LightRumorTheme.typography.Button,
-                                    color = Color.Black
-                                )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .background(colors.accentAmber, LightRumorShapes.Button)
+                                        .clickable {
+                                            // 全体（端末写真および最近の編集の両方）から選択されたアイテムを過不足なく収集
+                                            val allKnown = (devicePhotos + recentItems).distinctBy { it.uri.toString() }
+                                            val selectedPhotos = allKnown.filter { selectedItemUris.contains(it.uri.toString()) }
+                                            if (selectedPhotos.isNotEmpty()) {
+                                                onOpenBatch(selectedPhotos)
+                                            }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = "まとめて開く (${selectedItemUris.size})",
+                                        style = LightRumorTheme.typography.Button,
+                                        color = Color.Black
+                                    )
+                                }
                             }
                         }
                     }

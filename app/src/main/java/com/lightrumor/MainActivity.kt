@@ -197,6 +197,11 @@ class MainActivity : ComponentActivity() {
                                     _photoItems.value = resolvedList
                                     _currentIndex.value = 0
                                 }
+                            },
+                            onDeleteRecentItems = { urisToDelete ->
+                                editHistoryCatalog.removeRecentEntries(urisToDelete)
+                                val remaining = recentItems.filterNot { it.uri.toString() in urisToDelete }
+                                recentItems = remaining
                             }
                         )
                     }
