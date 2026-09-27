@@ -74,7 +74,18 @@ fun ColorMixerScreen(
 ) {
     val colors = LightRumorTheme.colors
     var selectedBandIndex by remember { mutableIntStateOf(0) }
-    var activeFilterId by remember { mutableStateOf("pan") }
+    
+    // 現在のmonochromeWeightsと最も一致する光学フィルターを検出
+    fun findMatchingFilterId(weights: FloatArray): String? {
+        return OPTICAL_FILTERS.firstOrNull { filter ->
+            if (filter.weights.size != weights.size) false
+            else filter.weights.indices.all { i -> kotlin.math.abs(filter.weights[i] - weights[i]) < 0.02f }
+        }?.id
+    }
+
+    var activeFilterId by remember(params.monochromeWeights) {
+        mutableStateOf(findMatchingFilterId(params.monochromeWeights))
+    }
 
     Column(
         modifier = modifier

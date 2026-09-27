@@ -13,36 +13,37 @@ import java.io.File
  * - 写真ファイル自体のEXIFタグ (TAG_MODEL, TAG_MAKE, TAG_LENS_MODEL, TAG_F_NUMBER, TAG_EXPOSURE_TIME 等) を直接書き換え
  * - Adobe XMPサイドカー (.xmp) にも完全同期書き出し
  */
+enum class ExifSaveResult {
+    SUCCESS_FILE,    // 実画像ファイルに直接EXIF書き込み成功
+    SUCCESS_SIDECAR, // XMPサイドカーファイルに保存成功
+    FAILED           // 保存失敗
+}
+
 object DirectExifWriter {
 
-    suspend fun writeMetadata(
+    suspend fun writeMetadataDetailed(
         context: Context,
         item: PhotoItem,
         meta: CullingItemMetadata
-    ): Boolean = withContext(Dispatchers.IO) {
-        var anySuccess = false
+    ): ExifSaveResult = withContext(Dispatchers.IO) {
+        var sidecarSuccess = false
+        var fileSuccess = false
 
         // 1. XMP サイドカーへの書き込み (ローカルファイルパスがある場合)
         if (item.filePath.isNotEmpty()) {
-            try {
-                XmpSidecarManager.writeSidecarDirect(
-                    imageFilePath = item.filePath,
-                    meta = meta,
-                    params = item.developParams,
-                    modifiedFields = setOf("cameraModel", "cameraMake", "lensModel", "fNumber", "exposureTime", "isoSpeed", "focalLength", "captureDate")
-                )
-                anySuccess = true
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
+            val res = XmpSidecarManager.writeSidecarDirect(
+                imageFilePath = item.filePath,
+                meta = meta,
+                params = item.developParams,
+                modifiedFields = setOf("cameraModel", "cameraMake", "lensModel", "fNumber", "exposureTime", "isoSpeed", "focalLength", "captureDate")
+            )
+            sidecarSuccess = res.isSuccess
         }
 
         // 2. 実画像ファイル (JPEG / DNG / TIFF 等) の EXIF タグへの直接バイナリ書き込み
-        // ネイティブRAW（ARW, CR2, CR3, NEF等）は ExifInterface の直接書き換えに対応しておらず例外となるため、
-        // XMPサイドカー保存のみを行い、直接書き込みは非RAW（JPEG/TIFF/WebP/DNG等）のみに限定する。
         val isRaw = ThumbnailLoader.isRawFile(item.filePath.ifEmpty { item.fileName })
         if (isRaw) {
-            return@withContext anySuccess
+            return@withContext if (sidecarSuccess) ExifSaveResult.SUCCESS_SIDECAR else ExifSaveResult.FAILED
         }
 
         try {
@@ -65,7 +66,7 @@ object DirectExifWriter {
                                 val fdExif = ExifInterface(pfd.fileDescriptor)
                                 applyMetadataToExif(fdExif, meta)
                                 fdExif.saveAttributes()
-                                return@withContext true
+                                return@withContext ExifSaveResult.SUCCESS_FILE
                             }
                         }
                     } catch (e: Throwable) {
@@ -76,15 +77,29 @@ object DirectExifWriter {
                 if (exifToSave != null) {
                     applyMetadataToExif(exifToSave, meta)
                     exifToSave.saveAttributes()
-                    anySuccess = true
+                    fileSuccess = true
                 }
             }
         } catch (e: Throwable) {
             e.printStackTrace()
         }
 
-        anySuccess
+        when {
+            fileSuccess -> ExifSaveResult.SUCCESS_FILE
+            sidecarSuccess -> ExifSaveResult.SUCCESS_SIDECAR
+            else -> ExifSaveResult.FAILED
+        }
     }
+
+    suspend fun writeMetadata(
+        context: Context,
+        item: PhotoItem,
+        meta: CullingItemMetadata
+    ): Boolean {
+        val res = writeMetadataDetailed(context, item, meta)
+        return res != ExifSaveResult.FAILED
+    }
+
 
     private fun isWritableExifFormat(filePath: String, uri: Uri, context: Context): Boolean {
         if (filePath.isNotEmpty()) {

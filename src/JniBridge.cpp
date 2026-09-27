@@ -227,6 +227,7 @@ jboolean Impl_nativeProcessRaw(
     jint jMaxLongEdge,
     jboolean jEnableWatermark,
     jstring jWatermarkText,
+    jfloatArray jMaskData,
     jobject jCallback) {
 
     try {
@@ -369,6 +370,71 @@ jboolean Impl_nativeProcessRaw(
         params.geometry.perspectiveVertical = jPerspectiveVertical;
         params.geometry.perspectiveHorizontal = jPerspectiveHorizontal;
         params.geometry.distortion = jDistortion;
+
+        // Unpack mask layers if provided
+        // Format per mask (16 floats):
+        // [0]: type (0: Radial, 1: Linear, 2: Polygon, 3: Brush, 4: Luma, 5: Color, 6: Depth, 7: Sobel)
+        // [1]: enabled (1.0 or 0.0)
+        // [2]: inverted (1.0 or 0.0)
+        // [3]: opacity
+        // [4]: param0 (radialCenterX / linearStartX)
+        // [5]: param1 (radialCenterY / linearStartY)
+        // [6]: param2 (radialRadiusX / linearEndX)
+        // [7]: param3 (radialRadiusY / linearEndY)
+        // [8]: param4 (radialAngle / linearFeather)
+        // [9]: param5 (radialFeather)
+        // [10]: local exposureEV
+        // [11]: local contrast
+        // [12]: local highlights
+        // [13]: local shadows
+        // [14]: local saturation
+        // [15]: local clarity
+        if (jMaskData) {
+            jsize maskFloats = env->GetArrayLength(jMaskData);
+            if (maskFloats >= 16) {
+                JniArrayGuard<jfloatArray, jfloat> maskGuard(env, jMaskData);
+                if (maskGuard) {
+                    const jfloat* mData = maskGuard.get();
+                    size_t numMasks = static_cast<size_t>(maskFloats / 16);
+                    for (size_t m = 0; m < numMasks; ++m) {
+                        const jfloat* mPtr = &mData[m * 16];
+                        if (mPtr[1] < 0.5f) continue; // disabled
+
+                        light_rumor::MaskLayer layer;
+                        layer.id = "mask_" + std::to_string(m);
+                        layer.name = "Layer " + std::to_string(m + 1);
+                        layer.enabled = true;
+                        layer.inverted = (mPtr[2] > 0.5f);
+                        layer.opacity = std::clamp(mPtr[3], 0.0f, 1.0f);
+
+                        int typeInt = static_cast<int>(mPtr[0]);
+                        layer.type = static_cast<light_rumor::MaskType>(typeInt);
+
+                        if (layer.type == light_rumor::MaskType::LinearGradient) {
+                            layer.linearStart = {mPtr[4], mPtr[5]};
+                            layer.linearEnd = {mPtr[6], mPtr[7]};
+                            layer.linearFeather = std::clamp(mPtr[8], 0.0f, 1.0f);
+                        } else {
+                            // Radial / Elliptical default
+                            layer.radialCenter = {mPtr[4], mPtr[5]};
+                            layer.radialRadiusX = std::max(0.001f, mPtr[6]);
+                            layer.radialRadiusY = std::max(0.001f, mPtr[7]);
+                            layer.radialAngle = mPtr[8];
+                            layer.radialFeather = std::clamp(mPtr[9], 0.0f, 1.0f);
+                        }
+
+                        layer.adjustments.exposureEV = mPtr[10];
+                        layer.adjustments.contrast = mPtr[11];
+                        layer.adjustments.highlights = mPtr[12];
+                        layer.adjustments.shadows = mPtr[13];
+                        layer.adjustments.saturation = mPtr[14];
+                        layer.adjustments.clarity = mPtr[15];
+
+                        params.maskLayers.push_back(layer);
+                    }
+                }
+            }
+        }
 
         light_rumor::ExportOptions options;
         options.format = static_cast<light_rumor::ExportFormat>(jFormat);
@@ -737,7 +803,10 @@ jintArray Impl_nativeApplySoftProof(
 
         std::vector<light_rumor::FloatRGBA> outProof;
         std::vector<float> outMask;
-        light_rumor::SoftProofingEngine::applySoftProof(fPixels, jWidth, jHeight, config, outProof, outMask);
+        bool ok = light_rumor::SoftProofingEngine::applySoftProof(fPixels, jWidth, jHeight, config, outProof, outMask);
+        if (!ok || outProof.size() != total) {
+            return nullptr;
+        }
 
         std::vector<jint> outInts(total);
         for (size_t i = 0; i < total; ++i) {
@@ -860,7 +929,7 @@ Java_com_lightrumor_LightRumorNativeEngine_nativeProcessRaw(
     jboolean jFlipHorizontal, jboolean jFlipVertical,
     jfloat jPerspectiveVertical, jfloat jPerspectiveHorizontal, jfloat jDistortion,
     jint jMaxLongEdge, jboolean jEnableWatermark,
-    jstring jWatermarkText, jobject jCallback) {
+    jstring jWatermarkText, jfloatArray jMaskData, jobject jCallback) {
     return Impl_nativeProcessRaw(env, thiz, jInputPath, jOutputPath, jFormat, jJpegQuality,
                                 jChromaSubsampling, jKelvin, jTint,
                                 jShadowTintR, jShadowTintG, jShadowTintB,
@@ -883,7 +952,7 @@ Java_com_lightrumor_LightRumorNativeEngine_nativeProcessRaw(
                                 jFlipHorizontal, jFlipVertical,
                                 jPerspectiveVertical, jPerspectiveHorizontal, jDistortion,
                                 jMaxLongEdge, jEnableWatermark,
-                                jWatermarkText, jCallback);
+                                jWatermarkText, jMaskData, jCallback);
 }
 
 JNIEXPORT jbyteArray JNICALL

@@ -289,6 +289,8 @@ private fun PresetCard(
     onClick: () -> Unit
 ) {
     val colors = LightRumorTheme.colors
+    val currentOnHover by rememberUpdatedState(onHover)
+    val currentOnClick by rememberUpdatedState(onClick)
 
     Box(
         modifier = Modifier
@@ -308,9 +310,9 @@ private fun PresetCard(
                     while (true) {
                         val event = awaitPointerEvent()
                         if (event.type == PointerEventType.Enter) {
-                            onHover(true)
+                            currentOnHover(true)
                         } else if (event.type == PointerEventType.Exit) {
-                            onHover(false)
+                            currentOnHover(false)
                         }
                     }
                 }
@@ -318,12 +320,12 @@ private fun PresetCard(
             .pointerInput(preset.id) {
                 detectTapGestures(
                     onPress = {
-                        onHover(true)
+                        currentOnHover(true)
                         tryAwaitRelease()
-                        onHover(false)
+                        currentOnHover(false)
                     },
                     onTap = {
-                        onClick()
+                        currentOnClick()
                     }
                 )
             }

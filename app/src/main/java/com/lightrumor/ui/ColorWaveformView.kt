@@ -44,7 +44,8 @@ fun ColorWaveformView(
     var renderTrigger by remember { mutableIntStateOf(0) }
 
     // Recompute waveform texture whenever previewBitmap or development params change
-    LaunchedEffect(previewBitmap, params, mode) {
+    LaunchedEffect(previewBitmap, params, mode, waveformSize) {
+        if (waveformSize == WaveformSize.MINIMIZED) return@LaunchedEffect
         if (previewBitmap == null || previewBitmap.isRecycled) return@LaunchedEffect
 
         withContext(Dispatchers.Default) {
@@ -53,7 +54,7 @@ fun ColorWaveformView(
                 val h = 256
                 val aspect = (previewBitmap.width.toFloat() / previewBitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.2f, 5.0f)
                 val sampleW = 256
-                val sampleH = (sampleW / aspect).toInt().coerceIn(128, 256)
+                val sampleH = (sampleW / aspect).toInt().coerceIn(128, 512)
                 val reqSize = sampleW * sampleH
 
                 val softBmp = Bitmap.createScaledBitmap(previewBitmap, sampleW, sampleH, true)
@@ -65,20 +66,30 @@ fun ColorWaveformView(
                     softBmp.recycle()
                 }
 
-                // Simulate development exposure / kelvin shifts on preview buffer
-                val expGain = Math.pow(2.0, params.exposureEV.toDouble()).toFloat()
-                val rGain = if (params.kelvin > 5500f) 1.0f + (params.kelvin - 5500f) / 10000f else 1.0f
-                val bGain = if (params.kelvin < 5500f) 1.0f + (5500f - params.kelvin) / 7000f else 1.0f
+                // Apply photographic development parameters (exposure, kelvin, tint, contrast, shadows, highlights)
+                val expGain = Math.pow(2.0, params.exposureEV.toDouble()).toFloat().coerceIn(0.05f, 20.0f)
+                val kDiff = (params.kelvin - 5500f) / 5500f
+                val rGain = (1.0f + kDiff * 0.45f).coerceIn(0.2f, 2.5f)
+                val bGain = (1.0f - kDiff * 0.45f).coerceIn(0.2f, 2.5f)
+                val gGain = (1.0f - (params.tint / 200f)).coerceIn(0.2f, 2.0f)
+
+                val cFactor = (params.contrast / 100f).coerceIn(-0.95f, 3.0f)
+                val cScale = 1.0f + cFactor
+                val lumaOffset = ((-0.5f * cScale + 0.5f) * 255f) + (params.shadows * 0.35f + params.highlights * 0.35f) * 0.4f
 
                 for (i in 0 until reqSize) {
                     val p = pixels[i]
-                    val r = (((p shr 16) and 0xFF) * expGain * rGain).toInt().coerceIn(0, 255)
-                    val g = (((p shr 8) and 0xFF) * expGain).toInt().coerceIn(0, 255)
-                    val b = ((p and 0xFF) * expGain * bGain).toInt().coerceIn(0, 255)
+                    var r = ((p shr 16) and 0xFF).toFloat() * expGain * rGain
+                    var g = ((p shr 8) and 0xFF).toFloat() * expGain * gGain
+                    var b = (p and 0xFF).toFloat() * expGain * bGain
 
-                    byteBuf[i * 4 + 0] = r.toByte()
-                    byteBuf[i * 4 + 1] = g.toByte()
-                    byteBuf[i * 4 + 2] = b.toByte()
+                    r = (r * cScale + lumaOffset).coerceIn(0f, 255f)
+                    g = (g * cScale + lumaOffset).coerceIn(0f, 255f)
+                    b = (b * cScale + lumaOffset).coerceIn(0f, 255f)
+
+                    byteBuf[i * 4 + 0] = r.toInt().toByte()
+                    byteBuf[i * 4 + 1] = g.toInt().toByte()
+                    byteBuf[i * 4 + 2] = b.toInt().toByte()
                     byteBuf[i * 4 + 3] = (0xFF).toByte()
                 }
 
@@ -91,10 +102,10 @@ fun ColorWaveformView(
                     waveH = h
                 )
 
-                val outBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                outBmp.setPixels(wavePixels, 0, w, 0, 0, w, h)
+                val targetBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                targetBmp.setPixels(wavePixels, 0, w, 0, 0, w, h)
                 withContext(Dispatchers.Main) {
-                    waveformBitmap = outBmp
+                    waveformBitmap = targetBmp
                     renderTrigger++
                 }
             } catch (e: Throwable) {
@@ -105,33 +116,12 @@ fun ColorWaveformView(
 
     DisposableEffect(Unit) {
         onDispose {
-            waveformBitmap?.let { bmp ->
-                if (!bmp.isRecycled) {
-                    bmp.recycle()
-                }
-            }
             waveformBitmap = null
         }
     }
 
-    // Minimized mode: just a small icon button
+    // Minimized mode: hidden completely so preview is unobstructed (toggled via header [波形] button)
     if (waveformSize == WaveformSize.MINIMIZED) {
-        Box(
-            modifier = modifier
-                .size(32.dp)
-                .background(colors.surface.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                .border(1.dp, colors.borderSubtle, RoundedCornerShape(4.dp))
-                .clickable { onSizeChange(WaveformSize.NORMAL) },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "W",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = colors.accentAmber
-            )
-        }
         return
     }
 
@@ -150,24 +140,15 @@ fun ColorWaveformView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "WAVEFORM",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = colors.textPrimary
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (mode == 0) "RGB OVERLAY" else if (mode == 1) "RGB PARADE" else "HISTOGRAM",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = colors.accentAmber
-                    )
-                }
+                Text(
+                    text = "WAVEFORM (${if (mode == 0) "OVR" else if (mode == 1) "PRD" else "HST"})",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = colors.accentAmber
+                )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     ScopeModeButton("OVR", active = mode == 0, onClick = { mode = 0 })
                     ScopeModeButton("PRD", active = mode == 1, onClick = { mode = 1 })
                     ScopeModeButton("HST", active = mode == 2, onClick = { mode = 2 })
@@ -181,7 +162,7 @@ fun ColorWaveformView(
                     )
                     // Minimize: -> MINIMIZED
                     ScopeModeButton(
-                        text = "[x]",
+                        text = "✕",
                         active = false,
                         onClick = { onSizeChange(WaveformSize.MINIMIZED) }
                     )
@@ -194,7 +175,7 @@ fun ColorWaveformView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isExpanded) 200.dp else 100.dp)
+                    .height(if (isExpanded) 200.dp else 110.dp)
                     .background(Color(0xFF0C0A0A), RoundedCornerShape(2.dp))
                     .clickable {
                         onSizeChange(if (isExpanded) WaveformSize.NORMAL else WaveformSize.EXPANDED)
@@ -206,6 +187,7 @@ fun ColorWaveformView(
                         Image(
                             bitmap = currentBmp.asImageBitmap(),
                             contentDescription = "RGB Waveform",
+                            contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -218,11 +200,11 @@ fun ColorWaveformView(
                         .padding(start = 6.dp, top = 3.dp, bottom = 3.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("100%", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary)
-                    Text("70%", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.accentAmber) // Skin
-                    Text("50%", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary)
-                    Text("18%", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textSecondary) // 18% Gray
-                    Text("0%", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary)
+                    Text("100%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
+                    Text("70%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.accentAmber) // Skin
+                    Text("50%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
+                    Text("18%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textSecondary) // 18% Gray
+                    Text("0%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
                 }
             }
         }
@@ -244,14 +226,14 @@ private fun ScopeModeButton(text: String, active: Boolean, onClick: () -> Unit) 
                 RoundedCornerShape(3.dp)
             )
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
+            fontSize = 10.sp,
             color = if (active) Color.Black else colors.textPrimary
         )
     }

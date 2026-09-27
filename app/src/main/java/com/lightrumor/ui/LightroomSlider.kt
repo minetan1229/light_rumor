@@ -139,10 +139,18 @@ fun LightroomSlider(
                     state = rememberDraggableState { delta ->
                         if (trackWidthPx > 0f) {
                             val deltaVal = (delta / trackWidthPx) * totalSpan
-                            val newVal = (internalValue + deltaVal).coerceIn(range.start, range.endInclusive)
-                            currentHapticManager?.evaluateMovement(internalValue, newVal, range.start, range.endInclusive)
-                            internalValue = newVal
-                            currentOnValueChange(newVal)
+                            val rawVal = (internalValue + deltaVal).coerceIn(range.start, range.endInclusive)
+                            val steppedVal = if (step > 0f) {
+                                val steps = Math.round((rawVal - range.start) / step)
+                                (range.start + steps * step).coerceIn(range.start, range.endInclusive)
+                            } else {
+                                rawVal
+                            }
+                            currentHapticManager?.evaluateMovement(internalValue, steppedVal, range.start, range.endInclusive)
+                            internalValue = rawVal
+                            if (steppedVal != currentValue) {
+                                currentOnValueChange(steppedVal)
+                            }
                         }
                     },
                     onDragStarted = {

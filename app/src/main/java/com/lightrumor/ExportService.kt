@@ -28,14 +28,37 @@ class ExportService : Service() {
         const val EXTRA_INPUT_PATH = "extra_input_path"
         const val EXTRA_OUTPUT_PATH = "extra_output_path"
         const val EXTRA_PARAMS_JSON = "extra_params_json"
+        const val EXTRA_MASKS_JSON = "extra_masks_json"
+        const val EXTRA_FORMAT = "extra_format"
+        const val EXTRA_JPEG_QUALITY = "extra_jpeg_quality"
+        const val EXTRA_MAX_LONG_EDGE = "extra_max_long_edge"
+        const val EXTRA_ENABLE_WATERMARK = "extra_enable_watermark"
+        const val EXTRA_WATERMARK_TEXT = "extra_watermark_text"
 
-        fun startExport(context: Context, inputPath: String, outputPath: String, params: DevelopmentParams? = null) {
+        fun startExport(
+            context: Context,
+            inputPath: String,
+            outputPath: String,
+            params: DevelopmentParams? = null,
+            masks: List<MaskLayerState> = emptyList(),
+            config: ExportConfig? = null
+        ) {
             val intent = Intent(context, ExportService::class.java).apply {
                 action = ACTION_START_EXPORT
                 putExtra(EXTRA_INPUT_PATH, inputPath)
                 putExtra(EXTRA_OUTPUT_PATH, outputPath)
                 if (params != null) {
                     putExtra(EXTRA_PARAMS_JSON, EditHistoryCatalog.paramsToJson(params))
+                }
+                if (masks.isNotEmpty()) {
+                    putExtra(EXTRA_MASKS_JSON, EditHistoryCatalog.masksToJson(masks))
+                }
+                if (config != null) {
+                    putExtra(EXTRA_FORMAT, config.format.name)
+                    putExtra(EXTRA_JPEG_QUALITY, config.jpegQuality)
+                    putExtra(EXTRA_MAX_LONG_EDGE, config.maxLongEdge)
+                    putExtra(EXTRA_ENABLE_WATERMARK, config.enableWatermark)
+                    putExtra(EXTRA_WATERMARK_TEXT, config.watermarkText)
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -70,9 +93,34 @@ class ExportService : Service() {
                 } else {
                     DevelopmentParams()
                 }
+                val masksJson = intent.getStringExtra(EXTRA_MASKS_JSON)
+                val masks = if (!masksJson.isNullOrEmpty()) {
+                    EditHistoryCatalog.jsonToMasks(masksJson)
+                } else {
+                    emptyList()
+                }
+
+                val formatStr = intent.getStringExtra(EXTRA_FORMAT)
+                val format = if (!formatStr.isNullOrEmpty()) {
+                    try { ExportFormat.valueOf(formatStr) } catch (_: Exception) { null }
+                } else null
+
+                val customConfig = if (format != null) {
+                    ExportConfig(
+                        format = format,
+                        jpegQuality = intent.getIntExtra(EXTRA_JPEG_QUALITY, 98),
+                        chromaSubsampling = ChromaSubsampling.YUV444,
+                        tileSize = 2048,
+                        tilePadding = 16,
+                        maxLongEdge = intent.getIntExtra(EXTRA_MAX_LONG_EDGE, 0),
+                        enableWatermark = intent.getBooleanExtra(EXTRA_ENABLE_WATERMARK, false),
+                        watermarkText = intent.getStringExtra(EXTRA_WATERMARK_TEXT) ?: ""
+                    )
+                } else null
+
                 if (inputPath.isNotEmpty() && outputPath.isNotEmpty()) {
                     acquireWakeLock()
-                    executeExport(inputPath, outputPath, params, startId)
+                    executeExport(inputPath, outputPath, params, masks, customConfig, startId)
                 } else {
                     stopForegroundCompat()
                     stopSelf(startId)
@@ -160,7 +208,14 @@ class ExportService : Service() {
         manager.notify(NOTIFICATION_ID, buildProgressNotification(progress, statusText))
     }
 
-    private fun executeExport(inputPath: String, outputPath: String, params: DevelopmentParams, startId: Int) {
+    private fun executeExport(
+        inputPath: String,
+        outputPath: String,
+        params: DevelopmentParams,
+        masks: List<MaskLayerState>,
+        customConfig: ExportConfig?,
+        startId: Int
+    ) {
         activeTasks.incrementAndGet()
 
         executor.execute {
@@ -171,7 +226,7 @@ class ExportService : Service() {
                     outputPath.endsWith(".webp", ignoreCase = true) -> ExportFormat.WebP
                     else -> ExportFormat.JPEG
                 }
-                val config = ExportConfig(
+                val config = customConfig ?: ExportConfig(
                     format = format,
                     jpegQuality = 98,
                     chromaSubsampling = ChromaSubsampling.YUV444,
@@ -184,6 +239,7 @@ class ExportService : Service() {
                     outputPath = outputPath,
                     config = config,
                     params = params,
+                    masks = masks,
                     callback = object : ProgressCallback {
                         override fun onProgress(progressPercent: Float, statusMessage: String) {
                             updateProgress(progressPercent.toInt(), statusMessage)

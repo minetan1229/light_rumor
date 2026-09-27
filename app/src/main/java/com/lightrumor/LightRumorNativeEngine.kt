@@ -93,6 +93,7 @@ object LightRumorNativeEngine {
         maxLongEdge: Int,
         enableWatermark: Boolean,
         watermarkText: String,
+        maskData: FloatArray?,
         callback: ProgressCallback?
     ): Boolean
 
@@ -101,7 +102,8 @@ object LightRumorNativeEngine {
         outputPath: String,
         config: ExportConfig,
         params: DevelopmentParams,
-        callback: ProgressCallback?
+        masks: List<MaskLayerState> = emptyList(),
+        callback: ProgressCallback? = null
     ): Boolean {
         if (!isAvailable) return false
         val hslArray = FloatArray(24)
@@ -126,6 +128,51 @@ object LightRumorNativeEngine {
         } else {
             floatArrayOf(0.18f, 0.24f, 0.22f, 0.16f, 0.08f, 0.06f, 0.03f, 0.03f)
         }
+
+        // Pack mask layers into float array
+        val maskFloats = if (masks.isNotEmpty()) {
+            val arr = FloatArray(masks.size * 16)
+            for (m in masks.indices) {
+                val mask = masks[m]
+                val offset = m * 16
+                arr[offset + 0] = when (mask.type) {
+                    MaskType.LINEAR_GRADIENT -> 0f
+                    MaskType.RADIAL_GRADIENT -> 1f
+                    MaskType.POLYGON_BEZIER -> 2f
+                    MaskType.BRUSH -> 3f
+                    MaskType.LUMINANCE_RANGE -> 4f
+                    MaskType.COLOR_RANGE -> 5f
+                    MaskType.DEPTH_MAP -> 6f
+                    MaskType.SOBEL_EDGE -> 7f
+                }
+                arr[offset + 1] = if (mask.enabled) 1f else 0f
+                arr[offset + 2] = if (mask.inverted) 1f else 0f
+                arr[offset + 3] = mask.opacity
+                if (mask.type == MaskType.LINEAR_GRADIENT) {
+                    arr[offset + 4] = mask.linearStartX
+                    arr[offset + 5] = mask.linearStartY
+                    arr[offset + 6] = mask.linearEndX
+                    arr[offset + 7] = mask.linearEndY
+                    arr[offset + 8] = mask.linearFeather
+                    arr[offset + 9] = 0f
+                } else {
+                    arr[offset + 4] = mask.radialCenterX
+                    arr[offset + 5] = mask.radialCenterY
+                    arr[offset + 6] = mask.radialRadiusX
+                    arr[offset + 7] = mask.radialRadiusY
+                    arr[offset + 8] = mask.radialAngle
+                    arr[offset + 9] = mask.radialFeather
+                }
+                arr[offset + 10] = mask.adjustments.exposureEV
+                arr[offset + 11] = mask.adjustments.contrast
+                arr[offset + 12] = mask.adjustments.highlights
+                arr[offset + 13] = mask.adjustments.shadows
+                arr[offset + 14] = mask.adjustments.saturation
+                arr[offset + 15] = mask.adjustments.clarity
+            }
+            arr
+        } else null
+
         return try {
             nativeProcessRaw(
                 inputPath = inputPath,
@@ -187,6 +234,7 @@ object LightRumorNativeEngine {
                 maxLongEdge = config.maxLongEdge,
                 enableWatermark = config.enableWatermark,
                 watermarkText = config.watermarkText,
+                maskData = maskFloats,
                 callback = callback
             )
         } catch (e: Throwable) {
@@ -229,15 +277,20 @@ object LightRumorNativeEngine {
             }
         }
 
+        if (rgbaBytes.isEmpty() || width <= 0 || height <= 0 || waveW <= 0 || waveH <= 0) {
+            return IntArray(0)
+        }
+
         // Pure Kotlin SIMD-like fast fallback for preview / testing
         val outPixels = IntArray(waveW * waveH)
         val countR = IntArray(waveW * waveH)
         val countG = IntArray(waveW * waveH)
         val countB = IntArray(waveW * waveH)
 
-        val stepX = (width / (waveW * 2)).coerceAtLeast(1)
+        val denomX = (waveW * 2).coerceAtLeast(1)
+        val stepX = (width / denomX).coerceAtLeast(1)
         val stepY = (height / 256).coerceAtLeast(1)
-        val subW = waveW / 3
+        val subW = (waveW / 3).coerceAtLeast(1)
 
         for (y in 0 until height step stepY) {
             val rowOffset = y * width * 4
@@ -382,7 +435,8 @@ object LightRumorNativeEngine {
         val sinA = kotlin.math.sin(-angleRad)
         val rx = radiusX.coerceAtLeast(0.0001f)
         val ry = radiusY.coerceAtLeast(0.0001f)
-        val innerR = (1.0f - feather).coerceAtLeast(0.0f)
+        val innerR = (1.0f - feather).coerceIn(0.0f, 1.0f)
+        val denom = (1.0f - innerR).coerceAtLeast(1e-5f)
 
         for (y in 0 until height) {
             val ny = y.toFloat() / height
@@ -394,7 +448,7 @@ object LightRumorNativeEngine {
                 val rotY = dx * sinA + dy * cosA
                 val dist = kotlin.math.sqrt((rotX * rotX) / (rx * rx) + (rotY * rotY) / (ry * ry))
                 var w = if (dist >= 1.0f) 0.0f else if (dist <= innerR) 1.0f else {
-                    val t = ((dist - innerR) / (1.0f - innerR)).coerceIn(0.0f, 1.0f)
+                    val t = ((dist - innerR) / denom).coerceIn(0.0f, 1.0f)
                     1.0f - (t * t * (3.0f - 2.0f * t))
                 }
                 if (invert) w = 1.0f - w

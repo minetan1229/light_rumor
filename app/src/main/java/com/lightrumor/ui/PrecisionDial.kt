@@ -191,8 +191,15 @@ fun PrecisionDial(
                 // Center readout display
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val sign = if (value > 0f) "+" else ""
+                    val valueText = if (fineStep >= 1f) {
+                        String.format("%s%d", sign, Math.round(animatedValue))
+                    } else if (fineStep >= 0.1f) {
+                        String.format("%s%.1f", sign, animatedValue)
+                    } else {
+                        String.format("%s%.2f", sign, animatedValue)
+                    }
                     Text(
-                        text = String.format("%s%.2f", sign, animatedValue),
+                        text = valueText,
                         style = LightRumorTheme.typography.ValueReadout,
                         fontSize = 24.sp,
                         color = colors.textPrimary
@@ -203,8 +210,9 @@ fun PrecisionDial(
                         color = colors.accentAmber
                     )
                     Spacer(modifier = Modifier.height(4.dp))
+                    val stepLabel = if (fineStep >= 1f) "±${fineStep.toInt()} 微調整" else String.format("±%.2f 微調整", fineStep)
                     Text(
-                        text = "±0.01 微調整",
+                        text = stepLabel,
                         style = LightRumorTheme.typography.MicroIndex,
                         color = colors.textSecondary
                     )
@@ -213,28 +221,42 @@ fun PrecisionDial(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Quick Micro Steppers (+/- 0.01 and +/- 0.10)
+            // Quick Micro Steppers (+/- fineStep and +/- fineStep * 10 or 4)
+            val smallStep = fineStep
+            val largeMultiplier = if (fineStep >= 10f) 4f else 10f
+            val largeStep = fineStep * largeMultiplier
+            val formatStepText: (Float, Boolean) -> String = { stepVal, isPositive ->
+                val p = if (isPositive) "+" else "-"
+                if (stepVal >= 1f) {
+                    "$p${stepVal.toInt()}"
+                } else if (stepVal >= 0.1f) {
+                    String.format("%s%.1f", p, stepVal)
+                } else {
+                    String.format("%s%.2f", p, stepVal)
+                }
+            }
+
             Row(
-                modifier = Modifier.width(240.dp),
+                modifier = Modifier.width(260.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                FineStepButton("-0.10", onClick = {
-                    val nv = (value - 0.10f).coerceIn(range.start, range.endInclusive)
+                FineStepButton(formatStepText(largeStep, false), onClick = {
+                    val nv = (value - largeStep).coerceIn(range.start, range.endInclusive)
                     hapticManager?.performDialTick()
                     onValueChange(nv)
                 })
-                FineStepButton("-0.01", onClick = {
-                    val nv = (value - 0.01f).coerceIn(range.start, range.endInclusive)
+                FineStepButton(formatStepText(smallStep, false), onClick = {
+                    val nv = (value - smallStep).coerceIn(range.start, range.endInclusive)
                     hapticManager?.performDialTick()
                     onValueChange(nv)
                 })
-                FineStepButton("+0.01", onClick = {
-                    val nv = (value + 0.01f).coerceIn(range.start, range.endInclusive)
+                FineStepButton(formatStepText(smallStep, true), onClick = {
+                    val nv = (value + smallStep).coerceIn(range.start, range.endInclusive)
                     hapticManager?.performDialTick()
                     onValueChange(nv)
                 })
-                FineStepButton("+0.10", onClick = {
-                    val nv = (value + 0.10f).coerceIn(range.start, range.endInclusive)
+                FineStepButton(formatStepText(largeStep, true), onClick = {
+                    val nv = (value + largeStep).coerceIn(range.start, range.endInclusive)
                     hapticManager?.performDialTick()
                     onValueChange(nv)
                 })

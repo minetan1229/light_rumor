@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lightrumor.*
+import kotlinx.coroutines.launch
 
 /**
  * DevelopStudioScreen: Phase 3 Master Photographic Development Studio.
@@ -48,10 +49,11 @@ fun DevelopStudioScreen(
     }
     var hoverPreviewParams by remember { mutableStateOf<DevelopmentParams?>(null) }
     var compareMode by remember { mutableStateOf(CompareMode.Off) }
-    var waveformSize by remember { mutableStateOf(WaveformSize.NORMAL) }
+    var waveformSize by remember { mutableStateOf(WaveformSize.MINIMIZED) }
 
     // Phase 5 State
     var studioMode by remember { mutableStateOf(StudioMode.Develop) }
+    var presetBaseParams by remember(photoItem.uri) { mutableStateOf<DevelopmentParams?>(null) }
     val historyManager = remember(photoItem.uri) { HistoryManager(devParams, maskLayers) }
     var selectedMaskIndex by remember { mutableStateOf(0) }
 
@@ -60,21 +62,86 @@ fun DevelopStudioScreen(
         mutableStateOf<DialConfig?>(null)
     }
 
+    var showExportDialog by remember { mutableStateOf(false) }
+
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val hapticManager = remember { HapticManager(context) }
+    var isXmpProcessing by remember { mutableStateOf(false) }
+
+    // SAF Launchers for XMP Import / Export
+    val importXmpLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isXmpProcessing = true
+                try {
+                    val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                    }
+                    if (content.isNotBlank()) {
+                        val importedPreset = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            XmpPresetParser.parseXmpString(content, "インポートプリセット")
+                        }
+                        devParams = importedPreset.params.deepCopy()
+                        historyManager.recordState("XMP読込: ${importedPreset.name}", devParams, maskLayers)
+                        android.widget.Toast.makeText(context, "XMPを読み込みました: ${importedPreset.name}", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        android.widget.Toast.makeText(context, "ファイルが空です", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(context, "XMP読み込み失敗: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    isXmpProcessing = false
+                }
+            }
+        }
+    }
+
+    val exportXmpLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/xml")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isXmpProcessing = true
+                try {
+                    val preset = XmpPreset(
+                        name = photoItem.fileName.substringBeforeLast("."),
+                        category = "USER",
+                        params = devParams
+                    )
+                    val xml = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        XmpPresetParser.serializeToXmp(preset)
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(xml.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    android.widget.Toast.makeText(context, "XMPプリセットを保存しました", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(context, "XMP書き出し失敗: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    isXmpProcessing = false
+                }
+            }
+        }
+    }
 
     // Active displayed parameters (with hover preview support)
     val activeParams = hoverPreviewParams ?: devParams
 
     // Original and simulated developed bitmap
     var originalBitmap by remember(photoItem.uri) {
-        mutableStateOf(cacheManager.getFromMemory(photoItem.filePath.ifEmpty { photoItem.uri.toString() }))
+        val devKey = "dev_" + photoItem.filePath.ifEmpty { photoItem.uri.toString() }
+        mutableStateOf(cacheManager.getFromMemory(devKey) ?: cacheManager.getFromMemory(photoItem.filePath.ifEmpty { photoItem.uri.toString() }))
     }
     val activeUri by rememberUpdatedState(photoItem.uri)
 
     LaunchedEffect(photoItem.uri) {
         val targetUri = photoItem.uri
-        cacheManager.loadBitmap(photoItem) { bmp ->
+        cacheManager.loadDevelopStudioBitmap(photoItem, 2560, 2560) { bmp ->
             if (activeUri == targetUri) {
                 originalBitmap = bmp
             }
@@ -90,6 +157,7 @@ fun DevelopStudioScreen(
                 .background(colors.background)
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .displayCutoutPadding()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // -------------------------------------------------------------
@@ -211,6 +279,46 @@ fun DevelopStudioScreen(
                             }
                         }
 
+                        // Waveform Monitor Toggle Chip
+                        val isWaveActive = (waveformSize != WaveformSize.MINIMIZED)
+                        Box(
+                            modifier = Modifier
+                                .background(if (isWaveActive) colors.accentAmber.copy(alpha = 0.15f) else colors.surfaceElevated, LightRumorShapes.Panel)
+                                .border(1.dp, if (isWaveActive) colors.accentAmber else colors.borderSubtle, LightRumorShapes.Panel)
+                                .clickable {
+                                    hapticManager.performDialTick()
+                                    waveformSize = if (isWaveActive) WaveformSize.MINIMIZED else WaveformSize.NORMAL
+                                }
+                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "波形",
+                                style = LightRumorTheme.typography.Badge,
+                                color = if (isWaveActive) colors.accentAmber else colors.textSecondary
+                            )
+                        }
+
+                        // Export Button Chip
+                        Box(
+                            modifier = Modifier
+                                .background(colors.accentAmber.copy(alpha = 0.2f), LightRumorShapes.Panel)
+                                .border(1.dp, colors.accentAmber, LightRumorShapes.Panel)
+                                .clickable {
+                                    hapticManager.performDialTick()
+                                    showExportDialog = true
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "書出",
+                                style = LightRumorTheme.typography.Badge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accentAmber
+                            )
+                        }
+
                         // Compact Theme Toggle Icon
                         Box(
                             modifier = Modifier
@@ -256,8 +364,8 @@ fun DevelopStudioScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Real-Time RGB Waveform Monitor HUD (Top-End when SideBySide to prevent covering left photo)
-                    val effectiveWaveformAlignment = if (compareMode == CompareMode.SideBySide) Alignment.TopEnd else Alignment.TopStart
+                    // Real-Time RGB Waveform Monitor HUD (TopCenter when SideBySide to prevent covering comparison exit buttons at TopEnd)
+                    val effectiveWaveformAlignment = if (compareMode == CompareMode.SideBySide) Alignment.TopCenter else Alignment.TopStart
                     ColorWaveformView(
                         previewBitmap = originalBitmap,
                         params = activeParams,
@@ -268,8 +376,8 @@ fun DevelopStudioScreen(
                             .padding(10.dp)
                             .then(
                                 when (waveformSize) {
-                                    WaveformSize.EXPANDED -> Modifier.width(340.dp)
-                                    WaveformSize.NORMAL -> Modifier.width(180.dp)
+                                    WaveformSize.EXPANDED -> Modifier.width(360.dp)
+                                    WaveformSize.NORMAL -> Modifier.width(310.dp)
                                     WaveformSize.MINIMIZED -> Modifier
                                 }
                             )
@@ -288,14 +396,22 @@ fun DevelopStudioScreen(
                         StudioMode.Develop -> {
                             ThumbZoneBottomBar(
                                 params = devParams,
-                                onParamsChange = { devParams = it },
+                                onParamsChange = {
+                                    devParams = it
+                                    presetBaseParams = null
+                                },
                                 onParamsChangeFinished = {
+                                    presetBaseParams = null
                                     historyManager.recordState("現像調整", devParams, maskLayers)
                                 },
                                 previewBitmap = originalBitmap,
                                 hapticManager = hapticManager,
-                                onOpenPrecisionDial = { label, valInit, range, unit, updateCb ->
-                                    dialState = DialConfig(label, valInit, range, unit, updateCb)
+                                onOpenPrecisionDial = { label, valInit, range, unit, fineStep, updateCb ->
+                                    dialState = DialConfig(label, valInit, range, unit, fineStep, updateCb)
+                                },
+                                photoItem = photoItem,
+                                onMetadataChange = { updated ->
+                                    photoItem.metadata = updated
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -317,15 +433,24 @@ fun DevelopStudioScreen(
                             PresetBrowser(
                                 currentParams = devParams,
                                 onApplyPreset = { preset, amount ->
-                                    val blended = XmpPresetParser.applyPresetWithAmount(devParams, preset.params, amount)
+                                    val base = presetBaseParams ?: devParams.deepCopy().also { presetBaseParams = it }
+                                    val blended = XmpPresetParser.applyPresetWithAmount(base, preset.params, amount)
                                     devParams = blended
                                     historyManager.recordState("${preset.name} (${amount.toInt()}%)", blended, maskLayers)
                                     hoverPreviewParams = null
                                 },
                                 onHoverPreview = { preset, amount ->
-                                    hoverPreviewParams = preset?.let { XmpPresetParser.applyPresetWithAmount(devParams, it.params, amount) }
+                                    val base = presetBaseParams ?: devParams.deepCopy().also { presetBaseParams = it }
+                                    hoverPreviewParams = preset?.let { XmpPresetParser.applyPresetWithAmount(base, it.params, amount) }
                                 },
                                 hapticManager = hapticManager,
+                                onImportXmp = {
+                                    importXmpLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+                                },
+                                onExportXmp = {
+                                    val defaultName = photoItem.fileName.substringBeforeLast(".") + ".xmp"
+                                    exportXmpLauncher.launch(defaultName)
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -348,6 +473,9 @@ fun DevelopStudioScreen(
             // 4. FLOATING PRECISION ROTARY DIAL OVERLAY (When triggered)
             // -----------------------------------------------------------------
             dialState?.let { cfg ->
+                BackHandler {
+                    dialState = null
+                }
                 PrecisionDial(
                     label = cfg.label,
                     value = cfg.value,
@@ -357,9 +485,79 @@ fun DevelopStudioScreen(
                     },
                     range = cfg.range,
                     unit = cfg.unit,
+                    fineStep = cfg.fineStep,
                     hapticManager = hapticManager,
                     onDismiss = { dialState = null }
                 )
+            }
+
+            // -----------------------------------------------------------------
+            // 5. EXPORT DIALOG OVERLAY (When triggered)
+            // -----------------------------------------------------------------
+            if (showExportDialog) {
+                ExportDialog(
+                    initialParams = devParams,
+                    photoItem = photoItem,
+                    onDismiss = { showExportDialog = false },
+                    onStartExport = { config, finalParams ->
+                        showExportDialog = false
+                        val inputPath = photoItem.filePath.ifEmpty { photoItem.uri.toString() }
+                        val ext = when (config.format) {
+                            ExportFormat.TIFF16, ExportFormat.TIFF8 -> "tif"
+                            ExportFormat.LinearDNG -> "dng"
+                            ExportFormat.WebP -> "webp"
+                            ExportFormat.JPEG -> "jpg"
+                        }
+                        val baseName = photoItem.fileName.substringBeforeLast(".")
+                        val outDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES)
+                        val appDir = java.io.File(outDir, "light_rumor")
+                        if (!appDir.exists()) appDir.mkdirs()
+                        val outFile = java.io.File(appDir, "${baseName}_developed_${System.currentTimeMillis()}.$ext").absolutePath
+
+                        ExportService.startExport(
+                            context = context,
+                            inputPath = inputPath,
+                            outputPath = outFile,
+                            params = finalParams,
+                            masks = maskLayers,
+                            config = config
+                        )
+                        android.widget.Toast.makeText(context, "エクスポートを開始しました: $ext", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+
+            // -----------------------------------------------------------------
+            // 6. XMP PROCESSING HUD OVERLAY
+            // -----------------------------------------------------------------
+            if (isXmpProcessing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .clickable(enabled = false) {},
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(colors.surfaceElevated, LightRumorShapes.Panel)
+                            .border(1.dp, colors.accentAmber, LightRumorShapes.Panel)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            color = colors.accentAmber,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "XMP処理中...",
+                            style = LightRumorTheme.typography.Body,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
             }
         }
     }
@@ -377,6 +575,7 @@ private data class DialConfig(
     val value: Float,
     val range: ClosedFloatingPointRange<Float>,
     val unit: String,
+    val fineStep: Float = 0.01f,
     val onUpdate: (Float) -> Unit
 )
 

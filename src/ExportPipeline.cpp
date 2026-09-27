@@ -377,9 +377,11 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
                 float pivot = 0.18f;
                 if (c < pivot) {
                     return pivot * std::pow(c / pivot, 1.0f + cFactor);
-                } else {
+                } else if (c <= 1.0f) {
                     float out = 1.0f - (1.0f - pivot) * std::pow(std::max(0.0f, 1.0f - c) / (1.0f - pivot), 1.0f + cFactor);
                     return std::max(pivot, out);
+                } else {
+                    return 1.0f + (c - 1.0f) * std::max(0.1f, 1.0f + cFactor);
                 }
             };
             p.r = applyContrast(p.r);
@@ -482,6 +484,66 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
             p.g = applyLUT(p.g);
             p.b = applyLUT(p.b);
         }
+    }
+
+    // 11.5. Clarity & Texture (Midtone Local Contrast & High-Frequency Texture)
+    if (std::abs(params.clarity) > 1e-4f || std::abs(params.texture) > 1e-4f) {
+        std::vector<float> tileLuma(totalPadded);
+        #pragma omp parallel for schedule(static)
+        for (int64_t i = 0; i < static_cast<int64_t>(totalPadded); ++i) {
+            tileLuma[i] = 0.2126f * workTile[i].r + 0.7152f * workTile[i].g + 0.0722f * workTile[i].b;
+        }
+
+        std::vector<FloatRGBA> filteredTile = workTile;
+        float normClarity = params.clarity * 0.01f;
+        float normTexture = params.texture * 0.01f;
+
+        #pragma omp parallel for schedule(static)
+        for (int32_t y = 0; y < paddedH; ++y) {
+            int32_t yPrev = std::clamp(y - 1, 0, paddedH - 1);
+            int32_t yNext = std::clamp(y + 1, 0, paddedH - 1);
+            int32_t yPrev2 = std::clamp(y - 2, 0, paddedH - 1);
+            int32_t yNext2 = std::clamp(y + 2, 0, paddedH - 1);
+
+            for (int32_t x = 0; x < paddedW; ++x) {
+                int32_t xPrev = std::clamp(x - 1, 0, paddedW - 1);
+                int32_t xNext = std::clamp(x + 1, 0, paddedW - 1);
+                int32_t xPrev2 = std::clamp(x - 2, 0, paddedW - 1);
+                int32_t xNext2 = std::clamp(x + 2, 0, paddedW - 1);
+
+                size_t cIdx = static_cast<size_t>(y) * paddedW + x;
+                float cL = tileLuma[cIdx];
+
+                // Immediate 3x3 neighbors
+                float luma3 = (tileLuma[static_cast<size_t>(yPrev) * paddedW + x] +
+                               tileLuma[static_cast<size_t>(yNext) * paddedW + x] +
+                               tileLuma[static_cast<size_t>(y) * paddedW + xPrev] +
+                               tileLuma[static_cast<size_t>(y) * paddedW + xNext]) * 0.25f;
+
+                // Wider 5x5 neighbors for Clarity (mid-frequency)
+                float luma5 = (tileLuma[static_cast<size_t>(yPrev2) * paddedW + x] +
+                               tileLuma[static_cast<size_t>(yNext2) * paddedW + x] +
+                               tileLuma[static_cast<size_t>(y) * paddedW + xPrev2] +
+                               tileLuma[static_cast<size_t>(y) * paddedW + xNext2]) * 0.25f;
+
+                // Texture targets high frequency details
+                float highFreq = cL - luma3;
+                // Clarity targets mid-frequency local contrast, stronger in midtones
+                float midFreq = cL - (0.5f * luma3 + 0.5f * luma5);
+                float midtoneWeight = 1.0f - std::abs(std::clamp(cL, 0.0f, 1.0f) - 0.5f) * 2.0f;
+                midtoneWeight = std::max(0.1f, midtoneWeight);
+
+                float boost = (highFreq * normTexture * 0.8f) + (midFreq * normClarity * 0.6f * midtoneWeight);
+                float newLuma = std::max(0.0f, cL + boost);
+                float scale = (cL > 1e-5f) ? (newLuma / cL) : 1.0f;
+                scale = std::clamp(scale, 0.2f, 5.0f);
+
+                filteredTile[cIdx].r = std::max(0.0f, workTile[cIdx].r * scale);
+                filteredTile[cIdx].g = std::max(0.0f, workTile[cIdx].g * scale);
+                filteredTile[cIdx].b = std::max(0.0f, workTile[cIdx].b * scale);
+            }
+        }
+        workTile = std::move(filteredTile);
     }
 
     // 12. Phase 5: Local Mask Layers & Retouch Operations

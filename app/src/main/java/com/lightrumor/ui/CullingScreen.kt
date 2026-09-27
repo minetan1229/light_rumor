@@ -33,62 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.lightrumor.*
 import kotlinx.coroutines.launch
 
-private data class MetaFieldConfig(
-    val key: String,
-    val label: String,
-    val candidates: List<String> = emptyList()
-)
 
-private val CULLING_META_FIELDS = listOf(
-    MetaFieldConfig(
-        key = "cameraModel",
-        label = "端末/カメラ",
-        candidates = listOf(
-            "SONY ILCE-7M4", "SONY ILCE-7RM5", "SONY ILCE-1", "SONY FX3", "SONY A7C II",
-            "Canon EOS R5", "Canon EOS R6 Mark II", "Canon EOS R3",
-            "NIKON Z 8", "NIKON Z 9", "NIKON Z 6III", "NIKON Z f",
-            "FUJIFILM X-T5", "FUJIFILM X100VI", "FUJIFILM GFX100 II",
-            "Leica M11", "Leica Q3", "Leica SL2",
-            "Apple iPhone 16 Pro", "Apple iPhone 15 Pro", "Google Pixel 9 Pro"
-        )
-    ),
-    MetaFieldConfig(
-        key = "lensModel",
-        label = "レンズ",
-        candidates = listOf(
-            "FE 24-70mm F2.8 GM II", "FE 50mm F1.2 GM", "FE 35mm F1.4 GM", "FE 70-200mm F2.8 GM OSS II",
-            "RF24-70mm F2.8 L IS USM", "RF50mm F1.2 L USM",
-            "NIKKOR Z 24-70mm f/2.8 S", "NIKKOR Z 50mm f/1.2 S",
-            "XF35mmF1.4 R", "XF18-55mmF2.8-4 R LM OIS",
-            "Summilux-M 35mm f/1.4 ASPH."
-        )
-    ),
-    MetaFieldConfig(
-        key = "fNumber",
-        label = "F値",
-        candidates = listOf("f/1.2", "f/1.4", "f/1.8", "f/2.0", "f/2.8", "f/3.5", "f/4.0", "f/5.6", "f/8.0", "f/11", "f/16", "f/22")
-    ),
-    MetaFieldConfig(
-        key = "exposureTime",
-        label = "SS",
-        candidates = listOf("1/8000s", "1/4000s", "1/2000s", "1/1000s", "1/500s", "1/250s", "1/125s", "1/60s", "1/30s", "1/15s", "1/4s", "1s")
-    ),
-    MetaFieldConfig(
-        key = "isoSpeed",
-        label = "ISO",
-        candidates = listOf("ISO 100", "ISO 200", "ISO 400", "ISO 800", "ISO 1600", "ISO 3200", "ISO 6400", "ISO 12800")
-    ),
-    MetaFieldConfig(
-        key = "focalLength",
-        label = "焦点距離",
-        candidates = listOf("14mm", "20mm", "24mm", "28mm", "35mm", "50mm", "70mm", "85mm", "105mm", "135mm", "200mm")
-    ),
-    MetaFieldConfig(
-        key = "captureDate",
-        label = "日時",
-        candidates = emptyList()
-    )
-)
 
 /**
  * Zero-Delay Culling Studio Screen.
@@ -160,26 +105,28 @@ fun CullingScreen(
                 .background(colors.background)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .pointerInput(currentIndex) {
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onDragEnd = {
-                            if (totalDrag < -60f && currentIndex < items.size - 1) {
-                                onIndexChanged(currentIndex + 1)
-                            } else if (totalDrag > 60f && currentIndex > 0) {
-                                onIndexChanged(currentIndex - 1)
-                            }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                        }
-                    )
-                }
+                .displayCutoutPadding()
         ) {
-            // 1. Center Photo Viewport
+            // 1. Center Photo Viewport (ドラッグで前後写真送り)
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(currentIndex) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onDragEnd = {
+                                if (totalDrag < -60f && currentIndex < items.size - 1) {
+                                    onIndexChanged(currentIndex + 1)
+                                } else if (totalDrag > 60f && currentIndex > 0) {
+                                    onIndexChanged(currentIndex - 1)
+                                }
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                totalDrag += dragAmount
+                            }
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = currentBitmap
@@ -348,211 +295,9 @@ fun CullingScreen(
             // Metadata EXIF telemetry strip
             val trigger = metaUpdateTrigger
             val meta = currentItem.metadata
-            var editingField by remember { mutableStateOf<String?>(null) }
-            var editValue by remember { mutableStateOf("") }
-            
-            var modifiedMetaFields by remember(currentItem.uri) {
-                mutableStateOf<Set<String>>(emptySet())
-            }
 
-            editingField?.let { currentField ->
-                val currentFieldDef = CULLING_META_FIELDS.find { it.key == currentField }
-                    ?: MetaFieldConfig(currentField, currentField)
 
-                AlertDialog(
-                    onDismissRequest = { editingField = null },
-                    title = {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "メタデータ編集",
-                                    style = LightRumorTheme.typography.Header,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = currentFieldDef.label,
-                                    style = LightRumorTheme.typography.Badge,
-                                    color = colors.accentAmber
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            // タブ切り替えバー (LazyRow)
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(CULLING_META_FIELDS) { fieldConfig ->
-                                    val isSelected = fieldConfig.key == currentField
-                                    Box(
-                                        modifier = Modifier
-                                            .background(
-                                                if (isSelected) colors.accentAmber.copy(alpha = 0.15f) else colors.surfaceElevated,
-                                                LightRumorShapes.Panel
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (isSelected) colors.accentAmber else colors.borderSubtle,
-                                                LightRumorShapes.Panel
-                                            )
-                                            .clickable {
-                                                editingField = fieldConfig.key
-                                                editValue = when (fieldConfig.key) {
-                                                    "captureDate" -> meta.captureDate
-                                                    "cameraModel" -> meta.cameraModel
-                                                    "lensModel" -> meta.lensModel
-                                                    "focalLength" -> meta.focalLength
-                                                    "fNumber" -> meta.fNumber
-                                                    "exposureTime" -> meta.exposureTime
-                                                    "isoSpeed" -> meta.isoSpeed
-                                                    else -> ""
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = fieldConfig.label,
-                                            style = LightRumorTheme.typography.Tab,
-                                            color = if (isSelected) colors.accentAmber else colors.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    text = {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            if (currentFieldDef.candidates.isNotEmpty()) {
-                                Text(
-                                    text = "候補一覧（タップで選択）:",
-                                    style = LightRumorTheme.typography.Caption,
-                                    color = colors.textSecondary
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                
-                                @OptIn(ExperimentalLayoutApi::class)
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    currentFieldDef.candidates.forEach { candidate ->
-                                        val isChosen = editValue == candidate
-                                        Box(
-                                            modifier = Modifier
-                                                .background(
-                                                    if (isChosen) colors.accentAmber.copy(alpha = 0.2f) else colors.surfaceElevated,
-                                                    LightRumorShapes.Panel
-                                                )
-                                                .border(
-                                                    1.dp,
-                                                    if (isChosen) colors.accentAmber else colors.borderSubtle,
-                                                    LightRumorShapes.Panel
-                                                )
-                                                .clickable {
-                                                    editValue = candidate
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(
-                                                text = candidate,
-                                                style = LightRumorTheme.typography.MicroIndex,
-                                                color = if (isChosen) colors.accentAmber else colors.textPrimary
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                            }
-
-                            OutlinedTextField(
-                                value = editValue,
-                                onValueChange = { editValue = it },
-                                label = { Text("${currentFieldDef.label} (直接入力)", style = LightRumorTheme.typography.Caption) },
-                                textStyle = LightRumorTheme.typography.ValueReadout.copy(color = colors.textPrimary),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.accentAmber,
-                                    unfocusedBorderColor = colors.borderSubtle,
-                                    focusedLabelColor = colors.accentAmber,
-                                    unfocusedLabelColor = colors.textSecondary,
-                                    cursorColor = colors.accentAmber
-                                ),
-                                trailingIcon = {
-                                    if (editValue.isNotEmpty()) {
-                                        Text(
-                                            text = "✕",
-                                            color = colors.textSecondary,
-                                            style = LightRumorTheme.typography.Button,
-                                            modifier = Modifier
-                                                .clickable { editValue = "" }
-                                                .padding(8.dp)
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            val field = editingField ?: return@TextButton
-                            val newSet = modifiedMetaFields.toMutableSet()
-                            newSet.add(field)
-                            modifiedMetaFields = newSet
-                            
-                            val updatedMeta = when(field) {
-                                "captureDate" -> meta.copy(captureDate = editValue)
-                                "cameraModel" -> meta.copy(
-                                    cameraModel = editValue,
-                                    cameraMake = editValue.split(" ").firstOrNull() ?: ""
-                                )
-                                "lensModel" -> meta.copy(lensModel = editValue)
-                                "focalLength" -> meta.copy(focalLength = editValue)
-                                "fNumber" -> meta.copy(fNumber = editValue)
-                                "exposureTime" -> meta.copy(exposureTime = editValue)
-                                "isoSpeed" -> meta.copy(isoSpeed = editValue)
-                                else -> meta
-                            }
-                            currentItem.metadata = updatedMeta
-
-                            metaUpdateTrigger++
-                            coroutineScope.launch {
-                                editHistoryCatalog?.saveMetadataOnly(
-                                    uri = currentItem.uri.toString(),
-                                    fileName = currentItem.fileName,
-                                    filePath = currentItem.filePath,
-                                    metadata = updatedMeta,
-                                    params = currentItem.developParams
-                                )
-                                val success = DirectExifWriter.writeMetadata(context, currentItem, updatedMeta)
-                                if (success) {
-                                    android.widget.Toast.makeText(context, "EXIFをファイルに書き込み保存しました", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }
-
-                            editingField = null
-                        }) {
-                            Text("保存", color = colors.accentAmber, style = LightRumorTheme.typography.Button)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { editingField = null }) {
-                            Text("キャンセル", color = colors.textSecondary, style = LightRumorTheme.typography.Button)
-                        }
-                    },
-                    containerColor = colors.surface
-                )
-            }
-
-            // 1. EXIF Metadata Badges Row
+            // 1. EXIF Metadata Badges Row (閲覧専用)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -563,26 +308,20 @@ fun CullingScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
-                    val openEdit = { field: String, value: String -> 
-                        editingField = field
-                        editValue = value
-                    }
-                    
                     val presentFields = buildList {
-                        if (meta.fNumber.isNotBlank()) add("fNumber" to meta.fNumber)
-                        if (meta.exposureTime.isNotBlank()) add("exposureTime" to meta.exposureTime)
-                        if (meta.isoSpeed.isNotBlank()) add("isoSpeed" to meta.isoSpeed)
-                        if (meta.focalLength.isNotBlank()) add("focalLength" to meta.focalLength)
-                        if (meta.cameraModel.isNotBlank()) add("cameraModel" to meta.cameraModel)
-                        if (meta.lensModel.isNotBlank()) add("lensModel" to meta.lensModel)
+                        if (meta.fNumber.isNotBlank()) add(meta.fNumber)
+                        if (meta.exposureTime.isNotBlank()) add(meta.exposureTime)
+                        if (meta.isoSpeed.isNotBlank()) add(meta.isoSpeed)
+                        if (meta.focalLength.isNotBlank()) add(meta.focalLength)
+                        if (meta.cameraModel.isNotBlank()) add(meta.cameraModel)
+                        if (meta.lensModel.isNotBlank()) add(meta.lensModel)
                     }
 
-                    presentFields.forEach { (field, value) ->
+                    presentFields.forEach { value ->
                         Box(
                             modifier = Modifier
                                 .background(colors.surfaceElevated, LightRumorShapes.SharpSquare)
                                 .border(1.dp, colors.borderSubtle, LightRumorShapes.SharpSquare)
-                                .clickable { openEdit(field, value) }
                                 .padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -592,20 +331,6 @@ fun CullingScreen(
                             )
                         }
                     }
-                    
-                    Box(
-                        modifier = Modifier
-                            .background(colors.surfaceElevated, LightRumorShapes.SharpSquare)
-                            .border(1.dp, colors.accentAmber.copy(alpha = 0.5f), LightRumorShapes.SharpSquare)
-                            .clickable { openEdit("cameraModel", meta.cameraModel) }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "+ EXIF編集",
-                            style = LightRumorTheme.typography.MicroIndex,
-                            color = colors.accentAmber
-                        )
-                    }
                 }
             }
 
@@ -613,8 +338,10 @@ fun CullingScreen(
 
             // 2. Rating & Flagging control panel (LED Flags, 5-Star Bar, Color Chips)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Pick / Reject Flags

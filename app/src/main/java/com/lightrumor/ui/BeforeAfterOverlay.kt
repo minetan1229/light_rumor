@@ -195,11 +195,16 @@ fun BeforeAfterOverlay(
     val developColorFilter = remember(developColorMatrix) { ColorFilter.colorMatrix(developColorMatrix) }
 
     // 非マスクモードかつ比較Off時のジェスチャー: ダブルタップ切替、ピンチズーム、拡大時パン、等倍時長押しRAW比較
-    val outerModifier = if (!isMaskMode && compareMode == CompareMode.Off) {
+    // 非マスクモード時のジェスチャー:
+    // - ダブルタップ切替（1x <=> 2.5x）
+    // - 比較Offかつ等倍時の長押しRAW比較（触れた瞬間ではなく一定ホールドで発火）
+    // - 2本指ピンチズーム（全比較モード共通）
+    // - 拡大時（zoomScale > 1.05f）の写真ドラッグパン（全比較モード共通）
+    val outerModifier = if (!isMaskMode) {
         modifier
             .fillMaxSize()
             .clipToBounds()
-            .pointerInput(Unit) {
+            .pointerInput(compareMode, zoomScale > 1.05f) {
                 detectTapGestures(
                     onDoubleTap = {
                         if (zoomScale > 1.1f) {
@@ -209,11 +214,25 @@ fun BeforeAfterOverlay(
                             zoomScale = 2.5f
                         }
                     },
+                    onLongPress = {
+                        // 拡大時ではなく、比較Offの場合のみ長押し比較（RAW原画表示）を行う
+                        // onLongPressコールバックが発火した時点でのみisHoldBeforeを操作
+                    },
                     onPress = {
-                        if (zoomScale <= 1.05f) {
-                            isHoldBefore = true
-                            tryAwaitRelease()
-                            isHoldBefore = false
+                        if (compareMode == CompareMode.Off && zoomScale <= 1.05f) {
+                            val isLongPressed = try {
+                                kotlinx.coroutines.withTimeout(350L) {
+                                    tryAwaitRelease()
+                                    false
+                                }
+                            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                                true
+                            }
+                            if (isLongPressed) {
+                                isHoldBefore = true
+                                tryAwaitRelease()
+                                isHoldBefore = false
+                            }
                         }
                     }
                 )
@@ -248,10 +267,13 @@ fun BeforeAfterOverlay(
                             event.changes.forEach { it.consume() }
 
                         } else if (pressedPointers.size == 1 && zoomScale > 1.05f) {
+                            prevSpan = 0f
                             val p = pressedPointers[0]
                             val dragDelta = p.position - p.previousPosition
                             panOffset = clampOffset(panOffset + dragDelta, zoomScale, totalW, totalH)
                             p.consume()
+                        } else {
+                            prevSpan = 0f
                         }
                     } while (event.changes.any { it.pressed })
                 }
@@ -278,29 +300,31 @@ fun BeforeAfterOverlay(
                 }
         ) {
 
+        val totalRotation = (geometry.rotationSteps * 90f) + geometry.rotationDegrees
+        val scaleX = if (geometry.flipHorizontal) -1f else 1f
+        val scaleY = if (geometry.flipVertical) -1f else 1f
+        val developedGeometryModifier = Modifier.graphicsLayer {
+            rotationZ = totalRotation
+            this.scaleX = scaleX
+            this.scaleY = scaleY
+            rotationX = geometry.perspectiveVertical * 0.3f
+            rotationY = geometry.perspectiveHorizontal * 0.3f
+        }
+
         when (compareMode) {
             CompareMode.Off -> {
                 activeBitmap?.let { bmp ->
-                    val totalRotation = (geometry.rotationSteps * 90f) + geometry.rotationDegrees
-                    val scaleX = if (geometry.flipHorizontal) -1f else 1f
-                    val scaleY = if (geometry.flipVertical) -1f else 1f
-
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "写真プレビュー",
                         contentScale = ContentScale.Fit,
                         colorFilter = activeFilter,
+                        filterQuality = FilterQuality.Medium,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
                                 if (!isHoldBefore) {
-                                    Modifier.graphicsLayer {
-                                        rotationZ = totalRotation
-                                        this.scaleX = scaleX
-                                        this.scaleY = scaleY
-                                        rotationX = geometry.perspectiveVertical * 0.3f
-                                        rotationY = geometry.perspectiveHorizontal * 0.3f
-                                    }
+                                    developedGeometryModifier
                                 } else {
                                     Modifier
                                 }
@@ -313,12 +337,14 @@ fun BeforeAfterOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val totalW = size.width.toFloat()
-                                if (totalW > 0f) {
-                                    splitFractionX = (splitFractionX + dragAmount.x / totalW).coerceIn(0.02f, 0.98f)
+                        .pointerInput(zoomScale > 1.05f) {
+                            if (zoomScale <= 1.05f) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalW = size.width.toFloat()
+                                    if (totalW > 0f) {
+                                        splitFractionX = (splitFractionX + dragAmount.x / totalW).coerceIn(0.02f, 0.98f)
+                                    }
                                 }
                             }
                         }
@@ -329,7 +355,10 @@ fun BeforeAfterOverlay(
                             contentDescription = "補正後",
                             contentScale = ContentScale.Fit,
                             colorFilter = developColorFilter,
-                            modifier = Modifier.fillMaxSize()
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(developedGeometryModifier)
                         )
                     }
 
@@ -344,6 +373,7 @@ fun BeforeAfterOverlay(
                                 contentDescription = "補正前",
                                 contentScale = ContentScale.Fit,
                                 colorFilter = null,
+                                filterQuality = FilterQuality.Medium,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -379,12 +409,14 @@ fun BeforeAfterOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val totalH = size.height.toFloat()
-                                if (totalH > 0f) {
-                                    splitFractionY = (splitFractionY + dragAmount.y / totalH).coerceIn(0.02f, 0.98f)
+                        .pointerInput(zoomScale > 1.05f) {
+                            if (zoomScale <= 1.05f) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalH = size.height.toFloat()
+                                    if (totalH > 0f) {
+                                        splitFractionY = (splitFractionY + dragAmount.y / totalH).coerceIn(0.02f, 0.98f)
+                                    }
                                 }
                             }
                         }
@@ -395,7 +427,10 @@ fun BeforeAfterOverlay(
                             contentDescription = "補正後",
                             contentScale = ContentScale.Fit,
                             colorFilter = developColorFilter,
-                            modifier = Modifier.fillMaxSize()
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(developedGeometryModifier)
                         )
                     }
 
@@ -410,6 +445,7 @@ fun BeforeAfterOverlay(
                                 contentDescription = "補正前",
                                 contentScale = ContentScale.Fit,
                                 colorFilter = null,
+                                filterQuality = FilterQuality.Medium,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -445,7 +481,8 @@ fun BeforeAfterOverlay(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = "補正前",
                                 contentScale = ContentScale.Fit,
-                                colorFilter = null
+                                colorFilter = null,
+                                filterQuality = FilterQuality.Medium
                             )
                         }
                         Text(
@@ -470,7 +507,9 @@ fun BeforeAfterOverlay(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = "補正後",
                                 contentScale = ContentScale.Fit,
-                                colorFilter = developColorFilter
+                                colorFilter = developColorFilter,
+                                filterQuality = FilterQuality.Medium,
+                                modifier = Modifier.then(developedGeometryModifier)
                             )
                         }
                         Text(
@@ -489,8 +528,13 @@ fun BeforeAfterOverlay(
         // ---------------------------------------------------------------------
         // IN-VIEWPORT MASK OVERLAY CANVAS (ズーム・パンレイヤー内に描画)
         // ---------------------------------------------------------------------
-        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && compareMode == CompareMode.Off) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
+            val maskCanvasModifier = when (compareMode) {
+                CompareMode.SplitVertical -> Modifier.fillMaxSize().clip(FractionalRectShape(leftFraction = splitFractionX))
+                CompareMode.SplitHorizontal -> Modifier.fillMaxSize().clip(FractionalRectShape(topFraction = splitFractionY))
+                else -> Modifier.fillMaxSize()
+            }
+            Canvas(modifier = maskCanvasModifier) {
                 val imgW = (activeBitmap?.width ?: 1).toFloat()
                 val imgH = (activeBitmap?.height ?: 1).toFloat()
                 val fitted = calculateFittedRect(size.width, size.height, imgW, imgH)
@@ -679,7 +723,7 @@ fun BeforeAfterOverlay(
         }
 
         // マスクモード時のインタラクティブ入力（2本指ピンチズーム・パン ＆ 1本指ペン描画/ピン移動）
-        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && compareMode == CompareMode.Off) {
+        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -873,12 +917,12 @@ fun BeforeAfterOverlay(
             )
         }
 
-        // Top-left Mask Overlay Control HUD (表示モード・ルビ色・ブラシ設定・全消去)
-        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && compareMode == CompareMode.Off) {
+        // Bottom-left Mask Overlay Control HUD (表示モード・ルビ色・ブラシ設定・全消去)
+        if (isMaskMode && currentActiveLayer != null && showMaskOverlay && (compareMode == CompareMode.Off || compareMode == CompareMode.SplitVertical || compareMode == CompareMode.SplitHorizontal)) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 12.dp)
                     .background(colors.surface.copy(alpha = 0.90f), RoundedCornerShape(3.dp))
                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(3.dp))
                     .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -987,6 +1031,126 @@ fun BeforeAfterOverlay(
                     }
                 }
             }
+
+            // -----------------------------------------------------------------
+            // COMPOSITION GUIDES & CROP RETICLE OVERLAY
+            // -----------------------------------------------------------------
+            val imgW = (activeBitmap?.width ?: 1).toFloat()
+            val imgH = (activeBitmap?.height ?: 1).toFloat()
+            val hasCrop = geometry.cropW < 0.999f || geometry.cropH < 0.999f || geometry.cropX > 0.001f || geometry.cropY > 0.001f
+            val hasGuide = geometry.guide != CompositionGuide.NONE
+
+            if ((hasCrop || hasGuide) && !isHoldBefore) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fitted = calculateFittedRect(size.width, size.height, imgW, imgH)
+                    val cropLeft = fitted.left + geometry.cropX * fitted.width
+                    val cropTop = fitted.top + geometry.cropY * fitted.height
+                    val cropWidth = geometry.cropW * fitted.width
+                    val cropHeight = geometry.cropH * fitted.height
+                    val cropRight = cropLeft + cropWidth
+                    val cropBottom = cropTop + cropHeight
+
+                    // 1. クロップ外周のディミング＆操作枠
+                    if (hasCrop) {
+                        // 外側の半透明マスク
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            topLeft = Offset(fitted.left, fitted.top),
+                            size = Size(fitted.width, cropTop - fitted.top)
+                        )
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            topLeft = Offset(fitted.left, cropBottom),
+                            size = Size(fitted.width, fitted.bottom - cropBottom)
+                        )
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            topLeft = Offset(fitted.left, cropTop),
+                            size = Size(cropLeft - fitted.left, cropHeight)
+                        )
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            topLeft = Offset(cropRight, cropTop),
+                            size = Size(fitted.right - cropRight, cropHeight)
+                        )
+
+                        // クロップ枠線
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.9f),
+                            topLeft = Offset(cropLeft, cropTop),
+                            size = Size(cropWidth, cropHeight),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+                        )
+
+                        // 4隅のメカニカルコーナーブラケット
+                        val cLen = 16.dp.toPx()
+                        val cThick = 3.dp.toPx()
+                        val cColor = colors.accentAmber
+                        // Top-Left
+                        drawLine(cColor, Offset(cropLeft - 1, cropTop), Offset(cropLeft + cLen, cropTop), cThick)
+                        drawLine(cColor, Offset(cropLeft, cropTop - 1), Offset(cropLeft, cropTop + cLen), cThick)
+                        // Top-Right
+                        drawLine(cColor, Offset(cropRight - cLen, cropTop), Offset(cropRight + 1, cropTop), cThick)
+                        drawLine(cColor, Offset(cropRight, cropTop - 1), Offset(cropRight, cropTop + cLen), cThick)
+                        // Bottom-Left
+                        drawLine(cColor, Offset(cropLeft - 1, cropBottom), Offset(cropLeft + cLen, cropBottom), cThick)
+                        drawLine(cColor, Offset(cropLeft, cropBottom - cLen), Offset(cropLeft, cropBottom + 1), cThick)
+                        // Bottom-Right
+                        drawLine(cColor, Offset(cropRight - cLen, cropBottom), Offset(cropRight + 1, cropBottom), cThick)
+                        drawLine(cColor, Offset(cropRight, cropBottom - cLen), Offset(cropRight, cropBottom + 1), cThick)
+                    }
+
+                    // 2. 構図ガイドの描画 (ターゲット領域はクロップ枠内、無ければ写真領域全体)
+                    if (hasGuide) {
+                        val gx = if (hasCrop) cropLeft else fitted.left
+                        val gy = if (hasCrop) cropTop else fitted.top
+                        val gw = if (hasCrop) cropWidth else fitted.width
+                        val gh = if (hasCrop) cropHeight else fitted.height
+                        val guideColor = colors.accentCyan.copy(alpha = 0.75f)
+                        val strokeW = 1.dp.toPx()
+
+                        when (geometry.guide) {
+                            CompositionGuide.RULE_OF_THIRDS -> {
+                                drawLine(guideColor, Offset(gx + gw / 3f, gy), Offset(gx + gw / 3f, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx + 2f * gw / 3f, gy), Offset(gx + 2f * gw / 3f, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx, gy + gh / 3f), Offset(gx + gw, gy + gh / 3f), strokeW)
+                                drawLine(guideColor, Offset(gx, gy + 2f * gh / 3f), Offset(gx + gw, gy + 2f * gh / 3f), strokeW)
+                            }
+                            CompositionGuide.GOLDEN_RATIO -> {
+                                val phi = 0.618f
+                                val invPhi = 1.0f - phi
+                                drawLine(guideColor, Offset(gx + gw * invPhi, gy), Offset(gx + gw * invPhi, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx + gw * phi, gy), Offset(gx + gw * phi, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx, gy + gh * invPhi), Offset(gx + gw, gy + gh * invPhi), strokeW)
+                                drawLine(guideColor, Offset(gx, gy + gh * phi), Offset(gx + gw, gy + gh * phi), strokeW)
+                            }
+                            CompositionGuide.DIAGONALS -> {
+                                drawLine(guideColor, Offset(gx, gy), Offset(gx + gw, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx + gw, gy), Offset(gx, gy + gh), strokeW)
+                            }
+                            CompositionGuide.GRID -> {
+                                for (i in 1..4) {
+                                    val fx = gx + gw * (i / 5f)
+                                    drawLine(guideColor.copy(alpha = 0.45f), Offset(fx, gy), Offset(fx, gy + gh), strokeW)
+                                    val fy = gy + gh * (i / 5f)
+                                    drawLine(guideColor.copy(alpha = 0.45f), Offset(gx, fy), Offset(gx + gw, fy), strokeW)
+                                }
+                            }
+                            CompositionGuide.GOLDEN_SPIRAL -> {
+                                // 黄金螺旋の補助グリッドと螺旋弧
+                                drawLine(guideColor, Offset(gx + gw * 0.618f, gy), Offset(gx + gw * 0.618f, gy + gh), strokeW)
+                                drawLine(guideColor, Offset(gx + gw * 0.618f, gy + gh * 0.618f), Offset(gx + gw, gy + gh * 0.618f), strokeW)
+                                val spiralPath = Path().apply {
+                                    moveTo(gx, gy + gh)
+                                    cubicTo(gx, gy, gx + gw * 0.618f, gy, gx + gw * 0.618f, gy + gh * 0.618f)
+                                }
+                                drawPath(spiralPath, guideColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW * 1.5f))
+                            }
+                            CompositionGuide.NONE -> {}
+                        }
+                    }
+                }
+            }
         }
 
         // Hold-to-compare banner
@@ -1089,16 +1253,43 @@ private fun CompareTabButton(text: String, active: Boolean, onClick: () -> Unit)
 }
 
 private class FractionalRectShape(
-    val rightFraction: Float,
-    val bottomFraction: Float
+    val leftFraction: Float = 0f,
+    val topFraction: Float = 0f,
+    val rightFraction: Float = 1f,
+    val bottomFraction: Float = 1f
 ) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         return Outline.Rectangle(
             Rect(
-                left = 0f,
-                top = 0f,
+                left = size.width * leftFraction,
+                top = size.height * topFraction,
                 right = size.width * rightFraction,
                 bottom = size.height * bottomFraction
+            )
+        )
+    }
+}
+
+private class CropNormalizedShape(
+    val cropX: Float,
+    val cropY: Float,
+    val cropW: Float,
+    val cropH: Float,
+    val imgW: Float,
+    val imgH: Float
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val fitted = calculateFittedRect(size.width, size.height, imgW, imgH)
+        val left = fitted.left + cropX * fitted.width
+        val top = fitted.top + cropY * fitted.height
+        val right = left + cropW * fitted.width
+        val bottom = top + cropH * fitted.height
+        return Outline.Rectangle(
+            Rect(
+                left = left.coerceIn(0f, size.width),
+                top = top.coerceIn(0f, size.height),
+                right = right.coerceIn(0f, size.width),
+                bottom = bottom.coerceIn(0f, size.height)
             )
         )
     }

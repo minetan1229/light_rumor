@@ -59,9 +59,20 @@ class MainActivity : ComponentActivity() {
                 val safeRawName = "${uri.toString().hashCode()}_$fileName"
                 val tempFile = File(tempDir, safeRawName)
                 if (!tempFile.exists() || tempFile.length() == 0L) {
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
+                    val partialFile = File(tempDir, "$safeRawName.tmp")
+                    try {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            partialFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (partialFile.exists() && partialFile.length() > 0L) {
+                            if (tempFile.exists()) tempFile.delete()
+                            partialFile.renameTo(tempFile)
+                        }
+                    } finally {
+                        if (partialFile.exists()) {
+                            partialFile.delete()
                         }
                     }
                 }
@@ -83,8 +94,9 @@ class MainActivity : ComponentActivity() {
             maskLayers = existingMasks
         )
         editHistoryCatalog.applyMetadataFromCatalog(uri.toString(), item.metadata)
-        if (item.metadata.cameraModel.isEmpty() && item.metadata.fNumber.isEmpty() && item.metadata.isoSpeed.isEmpty()) {
+        if (item.metadata.cameraModel.isEmpty() || item.metadata.cameraMake.isEmpty() || item.metadata.width == 0 || item.metadata.height == 0) {
             ThumbnailLoader.extractExif(this, item)
+            editHistoryCatalog.saveMetadataOnly(uri.toString(), fileName, resolvedPath, item.metadata)
         }
         return item
     }
@@ -182,6 +194,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             LightRumorTheme(isDark = true) {
                 val context = LocalContext.current
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 val coroutineScope = rememberCoroutineScope()
 
                 val photoItems by _photoItems
@@ -205,9 +218,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(hasStoragePermission) {
-                    if (hasStoragePermission) {
-                        devicePhotos = MediaCollectionManager.queryDevicePhotos(context)
+                DisposableEffect(lifecycleOwner, hasStoragePermission) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && hasStoragePermission) {
+                            coroutineScope.launch {
+                                devicePhotos = MediaCollectionManager.queryDevicePhotos(context)
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
                     }
                 }
 
@@ -226,7 +247,8 @@ class MainActivity : ComponentActivity() {
                                     maskLayers = editHistoryCatalog.getMasksForUri(entry.uri)
                                 ).apply {
                                     editHistoryCatalog.applyMetadataFromCatalog(entry.uri, metadata)
-                                    if (entry.lastEditedAt > 0) {
+                                    // 撮影日時が未設定の場合のみ編集日時でフォールバックし、既存の撮影日時は上書きしない
+                                    if (metadata.captureDate.isEmpty() && entry.lastEditedAt > 0) {
                                         metadata.captureDate = java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(entry.lastEditedAt))
                                     }
                                 }
@@ -290,11 +312,19 @@ class MainActivity : ComponentActivity() {
                         MultiCompareView(
                             items = photoItems,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             onCloseCompare = { isCompareMode = false },
                             onSelectWinner = { winner ->
                                 val idx = photoItems.indexOf(winner)
                                 if (idx >= 0) currentIndex = idx
                                 isCompareMode = false
+                            },
+                            onMetadataChanged = { changedItem, updatedMeta ->
+                                changedItem.metadata = updatedMeta
+                                val idx = photoItems.indexOfFirst { it.uri == changedItem.uri }
+                                if (idx >= 0) {
+                                    photoItems[idx].metadata = updatedMeta
+                                }
                             }
                         )
                     }

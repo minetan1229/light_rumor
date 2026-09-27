@@ -143,12 +143,19 @@ void main() {
         blendedLum = max(0.0, blendedLum + sharpBoost);
     }
 
-    // Reconstruct RGB from luminance and chroma
-    // L = 0.2126 R + 0.7152 G + 0.0722 B
-    // G = (L - 0.2126 R - 0.0722 B) / 0.7152
+    // Reconstruct RGB from luminance and chroma with chroma desaturation on extreme darks
+    // to prevent green clipping and intense magenta fringing
+    float numer = blendedLum - 0.2126 * (blendedLum + blendedChromaR) - 0.0722 * (blendedLum + blendedChromaB);
+    if (numer < 0.0) {
+        float excess = 0.2126 * max(0.0, blendedChromaR) + 0.0722 * max(0.0, blendedChromaB);
+        float scale = (excess > 1e-5) ? clamp((blendedLum * 0.7152) / excess, 0.0, 1.0) : 1.0;
+        blendedChromaR *= scale;
+        blendedChromaB *= scale;
+        numer = max(0.0, blendedLum - 0.2126 * (blendedLum + blendedChromaR) - 0.0722 * (blendedLum + blendedChromaB));
+    }
     float finalR = max(0.0, blendedLum + blendedChromaR);
     float finalB = max(0.0, blendedLum + blendedChromaB);
-    float finalG = max(0.0, (blendedLum - 0.2126 * finalR - 0.0722 * finalB) / 0.7152);
+    float finalG = max(0.0, numer / 0.7152);
 
     int outIdx = localId.y * params.tileSize.x + localId.x;
     outPixels[outIdx] = vec4(finalR, finalG, finalB, centerP.a);

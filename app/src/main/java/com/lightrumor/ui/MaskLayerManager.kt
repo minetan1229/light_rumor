@@ -164,11 +164,16 @@ fun MaskLayerManager(
                                         onLayersChange(updated)
                                     },
                                     onDelete = {
+                                        val isSelectedDeleted = (index == selectedLayerIndex)
                                         val updated = maskLayers.toMutableList()
                                         updated.removeAt(index)
                                         onLayersChange(updated)
-                                        if (selectedLayerIndex >= updated.size) {
-                                            onSelectLayer(maxOf(0, updated.size - 1))
+                                        if (updated.isEmpty()) {
+                                            onSelectLayer(0)
+                                        } else if (isSelectedDeleted) {
+                                            onSelectLayer(maxOf(0, index - 1))
+                                        } else if (index < selectedLayerIndex) {
+                                            onSelectLayer(selectedLayerIndex - 1)
                                         }
                                     }
                                 )
@@ -665,11 +670,13 @@ private fun StylusBrushCanvas(
                                 )
                                 currentStroke.add(stroke)
                             }
-                        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        } else if (action == MotionEvent.ACTION_UP) {
                             if (currentStroke.isNotEmpty()) {
                                 onStrokeFinished(currentStroke.toList())
                                 currentStroke.clear()
                             }
+                        } else if (action == MotionEvent.ACTION_CANCEL) {
+                            currentStroke.clear()
                         }
                         true
                     }

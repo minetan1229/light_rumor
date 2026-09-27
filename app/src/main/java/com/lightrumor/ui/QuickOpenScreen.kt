@@ -324,7 +324,9 @@ fun QuickOpenScreen(
                                 modifier = Modifier
                                     .background(colors.accentAmber, LightRumorShapes.Button)
                                     .clickable {
-                                        val selectedPhotos = currentList.filter { selectedItemUris.contains(it.uri.toString()) }
+                                        // 全体（端末写真および最近の編集の両方）から選択されたアイテムを過不足なく収集
+                                        val allKnown = (devicePhotos + recentItems).distinctBy { it.uri.toString() }
+                                        val selectedPhotos = allKnown.filter { selectedItemUris.contains(it.uri.toString()) }
                                         if (selectedPhotos.isNotEmpty()) {
                                             onOpenBatch(selectedPhotos)
                                         }
@@ -398,6 +400,9 @@ private fun PhotoThumbnailGridCell(
         }
     }
 
+    val currentOnToggle by rememberUpdatedState(onToggleSelect)
+    val currentOnDirectOpen by rememberUpdatedState(onDirectOpen)
+
     val borderColor = if (isSelected) colors.accentAmber else colors.borderSubtle
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
@@ -409,8 +414,8 @@ private fun PhotoThumbnailGridCell(
             .border(borderWidth, borderColor, LightRumorShapes.SharpSquare)
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { onToggleSelect() },
-                    onDoubleTap = { onDirectOpen() }
+                    onTap = { currentOnToggle() },
+                    onDoubleTap = { currentOnDirectOpen() }
                 )
             }
     ) {

@@ -90,7 +90,27 @@ fun CropRotateScreen(
                         )
                         .clickable {
                             hapticManager?.performDialTick()
-                            onParamsChange(params.copy(geometry = geom.copy(aspectRatio = mode)))
+                            val newGeom = if (mode == AspectRatioMode.ORIGINAL || mode == AspectRatioMode.FREE) {
+                                geom.copy(aspectRatio = mode, cropX = 0f, cropY = 0f, cropW = 1f, cropH = 1f)
+                            } else {
+                                // 基準画像アスペクト比を1.0とした場合の相対幅・高さ計算
+                                val targetAspect = mode.ratio
+                                val (w, h) = if (targetAspect >= 1.0f) {
+                                    1.0f to (1.0f / targetAspect).coerceIn(0.1f, 1.0f)
+                                } else {
+                                    targetAspect.coerceIn(0.1f, 1.0f) to 1.0f
+                                }
+                                val x = (1.0f - w) / 2.0f
+                                val y = (1.0f - h) / 2.0f
+                                geom.copy(
+                                    aspectRatio = mode,
+                                    cropX = x,
+                                    cropY = y,
+                                    cropW = w,
+                                    cropH = h
+                                )
+                            }
+                            onParamsChange(params.copy(geometry = newGeom))
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
@@ -184,6 +204,7 @@ fun CropRotateScreen(
                         hapticManager?.performDialTick()
                         val newSteps = (geom.rotationSteps + 3) % 4
                         onParamsChange(params.copy(geometry = geom.copy(rotationSteps = newSteps)))
+                        onParamsChangeFinished?.invoke()
                     }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
@@ -207,6 +228,7 @@ fun CropRotateScreen(
                         hapticManager?.performDialTick()
                         val newSteps = (geom.rotationSteps + 1) % 4
                         onParamsChange(params.copy(geometry = geom.copy(rotationSteps = newSteps)))
+                        onParamsChangeFinished?.invoke()
                     }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
@@ -237,6 +259,7 @@ fun CropRotateScreen(
                     .clickable {
                         hapticManager?.performDialTick()
                         onParamsChange(params.copy(geometry = geom.copy(flipHorizontal = !isFlipH)))
+                        onParamsChangeFinished?.invoke()
                     }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
@@ -275,6 +298,7 @@ fun CropRotateScreen(
                     .clickable {
                         hapticManager?.performDialTick()
                         onParamsChange(params.copy(geometry = geom.copy(flipVertical = !isFlipV)))
+                        onParamsChangeFinished?.invoke()
                     }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center

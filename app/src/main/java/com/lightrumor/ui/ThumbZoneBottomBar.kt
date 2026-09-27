@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lightrumor.*
+import kotlinx.coroutines.launch
 
 enum class ThumbTab(val title: String) {
     Light("ライト"),
@@ -32,7 +33,8 @@ enum class ThumbTab(val title: String) {
     Mixer("ミキサー"),
     Detail("ディテール"),
     Optics("レンズ"),
-    Geometry("変形")
+    Geometry("変形"),
+    Exif("EXIF")
 }
 
 /**
@@ -48,7 +50,9 @@ fun ThumbZoneBottomBar(
     onParamsChangeFinished: (() -> Unit)? = null,
     previewBitmap: Bitmap? = null,
     hapticManager: HapticManager?,
-    onOpenPrecisionDial: (label: String, value: Float, range: ClosedFloatingPointRange<Float>, unit: String, onUpdate: (Float) -> Unit) -> Unit,
+    onOpenPrecisionDial: (label: String, value: Float, range: ClosedFloatingPointRange<Float>, unit: String, fineStep: Float, onUpdate: (Float) -> Unit) -> Unit,
+    photoItem: PhotoItem? = null,
+    onMetadataChange: ((CullingItemMetadata) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LightRumorTheme.colors
@@ -138,14 +142,17 @@ fun ThumbZoneBottomBar(
                 .weight(1f),
             label = "ThumbTabContent"
         ) { tab ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(top = 4.dp, bottom = 16.dp)
+            Box(
+                modifier = Modifier.fillMaxSize()
             ) {
                 when (tab) {
                     ThumbTab.Light -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp, bottom = 16.dp)
+                        ) {
                         LightroomSlider(
                             label = "露出",
                             value = params.exposureEV,
@@ -157,7 +164,7 @@ fun ThumbZoneBottomBar(
                             step = 0.05f,
                             hapticManager = hapticManager,
                             onLongPressDial = {
-                                onOpenPrecisionDial("露出", params.exposureEV, -5.0f..5.0f, "EV") {
+                                onOpenPrecisionDial("露出", params.exposureEV, -5.0f..5.0f, "EV", 0.01f) {
                                     onParamsChange(params.copy(exposureEV = it))
                                     onParamsChangeFinished?.invoke()
                                 }
@@ -176,7 +183,7 @@ fun ThumbZoneBottomBar(
                             step = 1f,
                             hapticManager = hapticManager,
                             onLongPressDial = {
-                                onOpenPrecisionDial("コントラスト", params.contrast, -100f..100f, "%") {
+                                onOpenPrecisionDial("コントラスト", params.contrast, -100f..100f, "%", 1f) {
                                     onParamsChange(params.copy(contrast = it))
                                     onParamsChangeFinished?.invoke()
                                 }
@@ -234,9 +241,16 @@ fun ThumbZoneBottomBar(
                             step = 1f,
                             hapticManager = hapticManager
                         )
+                        }
                     }
 
                     ThumbTab.Color -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp, bottom = 16.dp)
+                        ) {
                         // モノクロ / カラー セグメントスイッチ
                         Row(
                             modifier = Modifier
@@ -328,7 +342,7 @@ fun ThumbZoneBottomBar(
                                 step = 50f,
                                 hapticManager = hapticManager,
                                 onLongPressDial = {
-                                    onOpenPrecisionDial("色温度", params.kelvin, 2000f..12000f, "K") {
+                                    onOpenPrecisionDial("色温度", params.kelvin, 2000f..12000f, "K", 25f) {
                                         onParamsChange(params.copy(kelvin = it))
                                         onParamsChangeFinished?.invoke()
                                     }
@@ -360,7 +374,7 @@ fun ThumbZoneBottomBar(
                                 step = 1f,
                                 hapticManager = hapticManager,
                                 onLongPressDial = {
-                                    onOpenPrecisionDial("明瞭度", params.clarity, -100f..100f, "%") {
+                                    onOpenPrecisionDial("明瞭度", params.clarity, -100f..100f, "%", 1f) {
                                         onParamsChange(params.copy(clarity = it))
                                         onParamsChangeFinished?.invoke()
                                     }
@@ -476,6 +490,7 @@ fun ThumbZoneBottomBar(
                             )
                         }
                     }
+                    }
 
                     ThumbTab.Mixer -> {
                         ColorMixerScreen(
@@ -496,42 +511,49 @@ fun ThumbZoneBottomBar(
                     }
 
                     ThumbTab.Optics -> {
-                        Text(
-                            text = "レンズ歪曲・周辺減光補正",
-                            style = LightRumorTheme.typography.Label,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(start = 12.dp, top = 4.dp)
-                        )
-                        LightroomSlider(
-                            label = "歪曲収差補正",
-                            value = params.lensCorrection.distortionCorrection,
-                            onValueChange = { 
-                                val updated = params.copy(lensCorrection = params.lensCorrection.copy(distortionCorrection = it))
-                                onParamsChange(updated)
-                            },
-                            onValueChangeFinished = onParamsChangeFinished,
-                            range = 0f..200f,
-                            defaultValue = 100f,
-                            unit = "%",
-                            displayDecimals = 0,
-                            step = 1f,
-                            hapticManager = hapticManager
-                        )
-                        LightroomSlider(
-                            label = "周辺光量補正",
-                            value = params.lensCorrection.vignettingCorrection,
-                            onValueChange = {
-                                val updated = params.copy(lensCorrection = params.lensCorrection.copy(vignettingCorrection = it))
-                                onParamsChange(updated)
-                            },
-                            onValueChangeFinished = onParamsChangeFinished,
-                            range = 0f..200f,
-                            defaultValue = 100f,
-                            unit = "%",
-                            displayDecimals = 0,
-                            step = 1f,
-                            hapticManager = hapticManager
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp, bottom = 16.dp)
+                        ) {
+                            Text(
+                                text = "レンズ歪曲・周辺減光補正",
+                                style = LightRumorTheme.typography.Label,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                            )
+                            LightroomSlider(
+                                label = "歪曲収差補正",
+                                value = params.lensCorrection.distortionCorrection,
+                                onValueChange = { 
+                                    val updated = params.copy(lensCorrection = params.lensCorrection.copy(distortionCorrection = it))
+                                    onParamsChange(updated)
+                                },
+                                onValueChangeFinished = onParamsChangeFinished,
+                                range = 0f..200f,
+                                defaultValue = 100f,
+                                unit = "%",
+                                displayDecimals = 0,
+                                step = 1f,
+                                hapticManager = hapticManager
+                            )
+                            LightroomSlider(
+                                label = "周辺光量補正",
+                                value = params.lensCorrection.vignettingCorrection,
+                                onValueChange = {
+                                    val updated = params.copy(lensCorrection = params.lensCorrection.copy(vignettingCorrection = it))
+                                    onParamsChange(updated)
+                                },
+                                onValueChangeFinished = onParamsChangeFinished,
+                                range = 0f..200f,
+                                defaultValue = 100f,
+                                unit = "%",
+                                displayDecimals = 0,
+                                step = 1f,
+                                hapticManager = hapticManager
+                            )
+                        }
                     }
 
                     ThumbTab.Geometry -> {
@@ -542,7 +564,260 @@ fun ThumbZoneBottomBar(
                             hapticManager = hapticManager
                         )
                     }
+
+                    ThumbTab.Exif -> {
+                        ExifStudioEditor(
+                            photoItem = photoItem,
+                            onMetadataChange = onMetadataChange,
+                            hapticManager = hapticManager
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExifStudioEditor(
+    photoItem: PhotoItem?,
+    onMetadataChange: ((CullingItemMetadata) -> Unit)?,
+    hapticManager: HapticManager?
+) {
+    val colors = LightRumorTheme.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    if (photoItem == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "写真データが読み込まれていません",
+                color = colors.textSecondary,
+                style = LightRumorTheme.typography.Body
+            )
+        }
+        return
+    }
+
+    var meta by remember(photoItem.metadata) { mutableStateOf(photoItem.metadata) }
+    var editingField by remember { mutableStateOf<String?>(null) }
+    var editValue by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+
+    // 編集ダイアログ
+    editingField?.let { field ->
+        val label = when (field) {
+            "cameraModel" -> "カメラ機種名"
+            "lensModel" -> "レンズ型番"
+            "fNumber" -> "絞り値 (F値)"
+            "exposureTime" -> "シャッター速度"
+            "isoSpeed" -> "ISO感度"
+            "focalLength" -> "焦点距離"
+            "captureDate" -> "撮影日時"
+            else -> field
+        }
+
+        val candidates = when (field) {
+            "fNumber" -> listOf("f/1.4", "f/1.8", "f/2.8", "f/4.0", "f/5.6", "f/8.0", "f/11")
+            "exposureTime" -> listOf("1/8000s", "1/4000s", "1/2000s", "1/1000s", "1/500s", "1/250s", "1/125s", "1/60s", "1/30s", "1s")
+            "isoSpeed" -> listOf("ISO 50", "ISO 100", "ISO 200", "ISO 400", "ISO 800", "ISO 1600", "ISO 3200", "ISO 6400")
+            "focalLength" -> listOf("24mm", "35mm", "50mm", "70mm", "85mm", "105mm", "135mm", "200mm")
+            else -> emptyList()
+        }
+
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editingField = null },
+            title = {
+                Text(
+                    text = "EXIF編集: $label",
+                    style = LightRumorTheme.typography.Header,
+                    color = colors.accentAmber
+                )
+            },
+            text = {
+                Column {
+                    if (candidates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            candidates.forEach { cand ->
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (editValue == cand) colors.accentAmber.copy(alpha = 0.2f) else colors.surfaceElevated,
+                                            LightRumorShapes.Panel
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (editValue == cand) colors.accentAmber else colors.borderSubtle,
+                                            LightRumorShapes.Panel
+                                        )
+                                        .clickable { editValue = cand }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = cand,
+                                        style = LightRumorTheme.typography.MicroIndex,
+                                        color = if (editValue == cand) colors.accentAmber else colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    androidx.compose.material3.OutlinedTextField(
+                        value = editValue,
+                        onValueChange = { editValue = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accentAmber,
+                            unfocusedBorderColor = colors.borderSubtle,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val updated = when (field) {
+                        "cameraModel" -> meta.copy(
+                            cameraModel = editValue,
+                            cameraMake = editValue.split(" ").firstOrNull() ?: ""
+                        )
+                        "lensModel" -> meta.copy(lensModel = editValue)
+                        "fNumber" -> meta.copy(fNumber = editValue)
+                        "exposureTime" -> meta.copy(exposureTime = editValue)
+                        "isoSpeed" -> meta.copy(isoSpeed = editValue)
+                        "focalLength" -> meta.copy(focalLength = editValue)
+                        "captureDate" -> meta.copy(captureDate = editValue)
+                        else -> meta
+                    }
+                    meta = updated
+                    photoItem.metadata = updated
+                    onMetadataChange?.invoke(updated)
+                    editingField = null
+                }) {
+                    Text("OK", color = colors.accentAmber, style = LightRumorTheme.typography.Button)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { editingField = null }) {
+                    Text("キャンセル", color = colors.textSecondary, style = LightRumorTheme.typography.Button)
+                }
+            },
+            containerColor = colors.surface
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "EXIF メタデータ編集",
+                style = LightRumorTheme.typography.Header,
+                color = colors.accentAmber
+            )
+
+            // ファイル直接書き込み保存ボタン
+            Box(
+                modifier = Modifier
+                    .background(colors.accentAmber.copy(alpha = 0.15f), LightRumorShapes.Panel)
+                    .border(1.dp, colors.accentAmber, LightRumorShapes.Panel)
+                    .clickable {
+                        hapticManager?.performDialTick()
+                        coroutineScope.launch {
+                            isSaving = true
+                            val result = DirectExifWriter.writeMetadataDetailed(context, photoItem, meta)
+                            isSaving = false
+                            when (result) {
+                                ExifSaveResult.SUCCESS_FILE -> {
+                                    android.widget.Toast.makeText(context, "EXIFを原画像ファイルに直接書き込み保存しました", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                ExifSaveResult.SUCCESS_SIDECAR -> {
+                                    android.widget.Toast.makeText(context, "EXIFをXMPサイドカーに保存しました", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                ExifSaveResult.FAILED -> {
+                                    android.widget.Toast.makeText(context, "EXIF保存に失敗しました (書き込み権限を確認してください)", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (isSaving) "保存中..." else "ファイルにEXIF保存",
+                    style = LightRumorTheme.typography.Button,
+                    color = colors.accentAmber
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val exifItems = listOf(
+            Triple("cameraModel", "カメラ機種名", meta.cameraModel.ifBlank { "未登録 (タップして設定)" }),
+            Triple("lensModel", "レンズ型番", meta.lensModel.ifBlank { "未登録 (タップして設定)" }),
+            Triple("fNumber", "絞り値 (F値)", meta.fNumber.ifBlank { "未登録" }),
+            Triple("exposureTime", "シャッター速度", meta.exposureTime.ifBlank { "未登録" }),
+            Triple("isoSpeed", "ISO感度", meta.isoSpeed.ifBlank { "未登録" }),
+            Triple("focalLength", "焦点距離", meta.focalLength.ifBlank { "未登録" }),
+            Triple("captureDate", "撮影日時", meta.captureDate.ifBlank { "未登録" })
+        )
+
+        exifItems.forEach { (field, label, value) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .background(colors.surfaceElevated, LightRumorShapes.Panel)
+                    .border(1.dp, colors.borderSubtle, LightRumorShapes.Panel)
+                    .clickable {
+                        hapticManager?.performDialTick()
+                        editingField = field
+                        editValue = when (field) {
+                            "cameraModel" -> meta.cameraModel
+                            "lensModel" -> meta.lensModel
+                            "fNumber" -> meta.fNumber
+                            "exposureTime" -> meta.exposureTime
+                            "isoSpeed" -> meta.isoSpeed
+                            "focalLength" -> meta.focalLength
+                            "captureDate" -> meta.captureDate
+                            else -> ""
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = LightRumorTheme.typography.Label,
+                    color = colors.textSecondary
+                )
+                Text(
+                    text = value,
+                    style = LightRumorTheme.typography.ValueReadout,
+                    color = if (value.startsWith("未登録")) colors.textTertiary else colors.accentAmber
+                )
             }
         }
     }
@@ -561,13 +836,17 @@ private fun createLiveProfileItems(sourceBitmap: Bitmap?): List<PhotoThumbnailIt
         } catch (_: Throwable) { null }
     }
 
-    return listOf(
-        PhotoThumbnailItem("cinetone", "S-CINETONE", "フィルムソフト", mini?.let { applyProfileToBitmap(it, "cinetone", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.0f, 0.95f, 0.9f)),
-        PhotoThumbnailItem("std_color", "スタンダード", "ニュートラル", mini?.let { applyProfileToBitmap(it, "std_color", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.0f, 1.0f, 1.0f)),
-        PhotoThumbnailItem("landscape", "風景", "鮮明な青/緑", mini?.let { applyProfileToBitmap(it, "landscape", false) } ?: PhotoThumbnailPresets.generateProfileSample(0.9f, 1.1f, 1.2f)),
-        PhotoThumbnailItem("portrait", "ポートレート", "なめらか肌", mini?.let { applyProfileToBitmap(it, "portrait", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.15f, 1.0f, 0.95f)),
-        PhotoThumbnailItem("monochrome", "モノクロ HC", "深い階調", mini?.let { applyProfileToBitmap(it, "monochrome", true) } ?: PhotoThumbnailPresets.generateProfileSample(0.7f, 0.7f, 0.7f))
-    )
+    try {
+        return listOf(
+            PhotoThumbnailItem("cinetone", "S-CINETONE", "フィルムソフト", mini?.let { applyProfileToBitmap(it, "cinetone", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.0f, 0.95f, 0.9f)),
+            PhotoThumbnailItem("std_color", "スタンダード", "ニュートラル", mini?.let { applyProfileToBitmap(it, "std_color", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.0f, 1.0f, 1.0f)),
+            PhotoThumbnailItem("landscape", "風景", "鮮明な青/緑", mini?.let { applyProfileToBitmap(it, "landscape", false) } ?: PhotoThumbnailPresets.generateProfileSample(0.9f, 1.1f, 1.2f)),
+            PhotoThumbnailItem("portrait", "ポートレート", "なめらか肌", mini?.let { applyProfileToBitmap(it, "portrait", false) } ?: PhotoThumbnailPresets.generateProfileSample(1.15f, 1.0f, 0.95f)),
+            PhotoThumbnailItem("monochrome", "モノクロ HC", "深い階調", mini?.let { applyProfileToBitmap(it, "monochrome", true) } ?: PhotoThumbnailPresets.generateProfileSample(0.7f, 0.7f, 0.7f))
+        )
+    } finally {
+        mini?.recycle()
+    }
 }
 
 /**
@@ -583,14 +862,18 @@ private fun createLiveFilterItems(sourceBitmap: Bitmap?): List<PhotoThumbnailIte
         } catch (_: Throwable) { null }
     }
 
-    return listOf(
-        PhotoThumbnailItem("std", "通常パンクロ", "標準モノクロ", mini?.let { applyFilterToBitmap(it, listOf(0.299f, 0.587f, 0.114f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[0].sampleBitmap),
-        PhotoThumbnailItem("red25a", "赤 25A", "高コントラスト空", mini?.let { applyFilterToBitmap(it, listOf(0.70f, 0.20f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[1].sampleBitmap),
-        PhotoThumbnailItem("orange_o2", "オレンジ", "ドラマチック雲", mini?.let { applyFilterToBitmap(it, listOf(0.55f, 0.35f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[2].sampleBitmap),
-        PhotoThumbnailItem("yellow_y2", "イエロー", "自然な風景", mini?.let { applyFilterToBitmap(it, listOf(0.40f, 0.50f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[3].sampleBitmap),
-        PhotoThumbnailItem("green_x0", "グリーン", "豊かな木々/肌", mini?.let { applyFilterToBitmap(it, listOf(0.15f, 0.70f, 0.15f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[4].sampleBitmap),
-        PhotoThumbnailItem("ir720", "IR 720nm", "白銀ウッド効果", mini?.let { applyFilterToBitmap(it, listOf(0.85f, 0.10f, 0.05f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[5].sampleBitmap)
-    )
+    try {
+        return listOf(
+            PhotoThumbnailItem("std", "通常パンクロ", "標準モノクロ", mini?.let { applyFilterToBitmap(it, listOf(0.299f, 0.587f, 0.114f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[0].sampleBitmap),
+            PhotoThumbnailItem("red25a", "赤 25A", "高コントラスト空", mini?.let { applyFilterToBitmap(it, listOf(0.70f, 0.20f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[1].sampleBitmap),
+            PhotoThumbnailItem("orange_o2", "オレンジ", "ドラマチック雲", mini?.let { applyFilterToBitmap(it, listOf(0.55f, 0.35f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[2].sampleBitmap),
+            PhotoThumbnailItem("yellow_y2", "イエロー", "自然な風景", mini?.let { applyFilterToBitmap(it, listOf(0.40f, 0.50f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[3].sampleBitmap),
+            PhotoThumbnailItem("green_x0", "グリーン", "豊かな木々/肌", mini?.let { applyFilterToBitmap(it, listOf(0.15f, 0.70f, 0.15f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[4].sampleBitmap),
+            PhotoThumbnailItem("ir720", "IR 720nm", "白銀ウッド効果", mini?.let { applyFilterToBitmap(it, listOf(0.85f, 0.10f, 0.05f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[5].sampleBitmap)
+        )
+    } finally {
+        mini?.recycle()
+    }
 }
 
 private fun applyProfileToBitmap(src: Bitmap, profileId: String, isMono: Boolean): Bitmap {

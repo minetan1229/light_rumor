@@ -143,14 +143,18 @@ object XmpSidecarManager {
 
     /**
      * Directly writes standard Adobe Camera Raw / Lightroom compatible XMP packet.
+     * Returns Result<Boolean> with true on success or failure exception.
      */
     suspend fun writeSidecarDirect(
         imageFilePath: String,
         meta: CullingItemMetadata,
         params: DevelopmentParams,
         modifiedFields: Set<String> = emptySet()
-    ) = withContext(Dispatchers.IO) {
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
+            if (imageFilePath.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("画像ファイルパスが空です"))
+            }
             val sidecar = getSidecarFile(imageFilePath)
             val pickVal = when (meta.pickStatus) {
                 PickStatus.PICKED -> 1
@@ -163,6 +167,8 @@ object XmpSidecarManager {
             updates["xmp:Rating"] = "${meta.rating}"
             if (meta.colorLabel != ColorLabel.NONE) {
                 updates["xmp:Label"] = escapeXml(meta.colorLabel.labelName)
+            } else {
+                updates["xmp:Label"] = ""
             }
             updates["photoshop:Urgency"] = "$pickVal"
             updates["crs:Pick"] = "$pickVal"
@@ -217,6 +223,23 @@ object XmpSidecarManager {
                 val existingXml = sidecar.readText()
                 if (existingXml.contains("<rdf:Description")) {
                     var mergedXml = existingXml
+
+                    // Ensure crs namespace is declared if any updates start with crs:
+                    if (updates.keys.any { it.startsWith("crs:") } &&
+                        !mergedXml.contains("xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"") &&
+                        !mergedXml.contains("xmlns:crs='http://ns.adobe.com/camera-raw-settings/1.0/'")) {
+                        val descRegex = Regex("""(<rdf:Description[^>]*?)(\s*(?:/>|>))""")
+                        val match = descRegex.find(mergedXml)
+                        if (match != null) {
+                            val prefix = match.groupValues[1]
+                            val suffix = match.groupValues[2]
+                            mergedXml = mergedXml.replaceRange(
+                                match.range,
+                                "$prefix\n   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"$suffix"
+                            )
+                        }
+                    }
+
                     for ((attr, value) in updates) {
                         val regexAttr = Regex("""\b$attr="[^"]*"""")
                         val regexElem = Regex("""<$attr>([^<]*)</$attr>""")
@@ -236,7 +259,7 @@ object XmpSidecarManager {
                         }
                     }
                     sidecar.writeText(mergedXml)
-                    return@withContext
+                    return@withContext Result.success(true)
                 }
             }
 
@@ -263,8 +286,10 @@ object XmpSidecarManager {
             }
 
             sidecar.writeText(xmpPacket)
+            Result.success(true)
         } catch (e: Throwable) {
             e.printStackTrace()
+            Result.failure(e)
         }
     }
 

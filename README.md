@@ -52,23 +52,38 @@ AI任せの自動補正に頼らず、写真家自身が光と色彩を直感的
 
 最新バージョンのAPKは [Releases](https://github.com/minetan1229/light_rumor/releases/latest) からダウンロードできます。
 
-### ⬇️ [**light_rumor v1.1.6 をダウンロード (APK)**](https://github.com/minetan1229/light_rumor/releases/download/v1.1.6/light_rumor-v1.1.6.apk)
+### ⬇️ [**light_rumor v1.2.0 をダウンロード (APK)**](https://github.com/minetan1229/light_rumor/releases/download/v1.2.0/light_rumor-v1.2.0.apk)
 
-**最新バージョン: v1.1.6 更新内容**
-- **HDRリニアパイプラインにおける数学的堅牢化 (`rgbToHsl`)**:
-  - C++現像コア（`ExportPipeline.cpp`, `MaskEngine.cpp`）およびGLSLコンピュートシェーダー（`develop_pipeline.comp`, `basic_tone_vibrance.comp`, `color_mixer_bw.comp`, `mask_evaluation.comp`）において、露出補正後のHDRハイライト領域（RGB > 1.0）での0除算・NaN/INF発生および分母負数による彩度跳ね上がりを完全防止。
-- **32-bit環境におけるヒープ破壊・脆弱性対策 (`RawDecoder.cpp`)**:
-  - 32-bit ARM/x86環境下で不正な高解像度DNG/TIFF画像ヘッダー（65536×65536等）読み込み時に発生する整数ラップアラウンド（OOBアクセス）を完全に抑止。画素数と必要バイト数を `uint64_t` で事前検証し、上限チェックを強化。
-- **マルチタッチジェスチャーとマスク描画の競合解消 (`BeforeAfterOverlay.kt`)**:
-  - `awaitEachGesture` を用いたポインター数管理に刷新。マスク編集モード中における2本指ピンチズーム・パン操作と1本指マスク描画・ピン移動の競合を解消し、滑らかなタッチ操作を実現。
-- **非同期画像ロードのレースコンディション解消 (`CullingScreen.kt`)**:
-  - 高速スワイプ選別時、独立スレッドでの画像デコード遅延により古い写真が新しい写真のプレビューを上書き表示してしまう競合を `activeUri == targetUri` 検証により完全防止。
-- **Android PowerManager WakeLock リーク防止 (`ExportService.kt`)**:
-  - バッチエクスポート処理時におけるWakeLockの多重生成を単一管理に修正し、システムサーバー側でのロック残留による端末のバッテリー浪費を防止。
-- **ポリゴンマスクのパラメータ参照整合性 (`mask_evaluation.comp`)**:
-  - ポリゴンマスクのフェザー処理で誤って線形グラデーション用変数を参照していた問題を修正し、専用マクロ `#define u_polyFeather` による正確なエッジ処理を保証。
-- **Adobe XMP/RDF 規格準拠 (`XmpSidecarManager.kt`)**:
-  - Lightroom等が生成した要素形式（`<xmp:Rating>`）と属性形式（`xmp:Rating=""`）の二重挿入競合を解消し、相互運用性を向上。
+**最新バージョン: v1.2.0 更新内容**
+- **XMPバリデーションと入出力完全性の強化 (`XmpPresetParser.kt`, `DevelopStudioScreen.kt`)**:
+  - XMP以外のテキストやXMLを読み込んだ際に設定が初期値にリセットされる不具合を防止するため、XMP署名に加えCamera Raw (`crs:`) 調整設定項目の厳密なバリデーションを導入。
+  - HSL（8色各色相・彩度・輝度）、トーンカーブLUT、ジオメトリ/クロップ（CropLeft/Top/Width/Height/Angle/Steps/Flip/Perspective/CompositionGuide）、スプリットトーン、レンズ補正、キャリブレーション等のCamera Raw標準全項目をシリアライズ・デシリアライズ対象に網羅。
+  - ファイルI/OおよびXMLパース・シリアライズをコルーチン非同期（`Dispatchers.IO` / `Dispatchers.Default`）に移行し、処理中HUDを表示して画面フリーズを解消。
+- **比較画面における採用フラグの即時UI反映とカタログ連動 (`MultiCompareView.kt`, `MainActivity.kt`)**:
+  - 比較画面で採用・解除を切り替えた際に、即座にボタン表示（「採用中」/「採用」）が追従するようCompose State化。
+  - 解除時も含め `onMetadataChanged` を新設して親画面のアイテムリストと即時同期し、`editHistoryCatalog.saveMetadataOnly` によって再読み込み時にも確実にフラグが復元されるよう統一。
+- **比較モードにおける拡大時写真パンと長押し比較の適正化 (`BeforeAfterOverlay.kt`)**:
+  - 左右分割・上下分割・並列比較モード中であっても、拡大時（`zoomScale > 1.05f`）の写真ドラッグパンおよびピンチズームが正常に動作するようジェスチャー制御を改善。
+  - 触れた瞬間に作動していた長押しRAW比較の判定を修正し、一定時間（350ms）のホールドを検出した場合のみ補正前画像を表示するように改善。
+- **履歴表示（フィルムリール）の確実なリコンポジション追従 (`HistoryManager.kt`, `AnalogReelHistoryBar.kt`)**:
+  - `HistoryManager` の `revision` カウンタおよび `currentNodeId` をUIの監視キーに追加し、内容が同一のノード間移動時でも確実にステップ表示とUndo/Redo状態が追従するよう改善。
+- **XMPプリセットのインポート・エクスポート連携 (`DevelopStudioScreen.kt`, `PresetBrowser.kt`)**:
+  - Android Storage Access Framework (SAF) を用いて、外部のAdobe Camera Raw互換 `.xmp` ファイルの直接読み込みおよび現在のパラメータの `.xmp` 保存機能を接続。
+- **EXIFメタデータ保存結果の厳密通知 (`DirectExifWriter.kt`, `ThumbZoneBottomBar.kt`)**:
+  - 原画像直接保存・サイドカー保存・保存失敗の判定を厳密化し、正確なトースト通知を表示。
+  - `XmpSidecarManager` のエラー伝播を整備し、`ColorLabel.NONE` 時に既存のカラーラベルを安全に解除可能化。
+- **撮影日時の保護 (`MainActivity.kt`)**:
+  - 履歴復元時に写真本来の `metadata.captureDate` が編集日時で上書きされていた不具合を解消。
+- **写真選択ジェスチャーの改善と一貫した複数オープン (`QuickOpenScreen.kt`)**:
+  - サムネイルタップ時のクロージャ固定を解消し、端末写真と最近の履歴を跨いだ複数選択時も過不足なくまとめて開けるよう修正。
+- **幾何変換の履歴記録 (`CropRotateScreen.kt`)**:
+  - 回転・反転操作時に Undo/Redo 履歴を確実に記録。
+- **リアルタイム波形モニターの最適化と現像反映 (`ColorWaveformView.kt`)**:
+  - 最小化時の不要な画素計算を即時スキップ。露出・色温度・コントラスト等を忠実に反映した波形表示に改善。
+- **等倍ズームと写真比較選択の改善 (`MultiCompareView.kt`)**:
+  - 固定倍率から解像度に応じた動的100%等倍ターゲットへの切り替えと、比較スロットごとの写真切り替えに対応。
+- **CTestへのネイティブテスト全件登録 (`CMakeLists.txt`)**:
+  - CTestに `phase1_test` 〜 `phase6_test` を登録し、全6件の自動回帰テストが100%パスすることを確認。
 
 ### インストール手順
 1. 上記リンクから最新の `.apk` ファイルを端末にダウンロードします。

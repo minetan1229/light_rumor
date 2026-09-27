@@ -47,6 +47,13 @@ class IntentHandlerActivity : Activity() {
                 putParcelableArrayListExtra(EXTRA_PHOTO_URIS, ArrayList<Parcelable>(resolvedUris))
                 putExtra(EXTRA_LAUNCH_ACTION, incomingIntent.action)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                if (resolvedUris.isNotEmpty()) {
+                    clipData = android.content.ClipData.newRawUri("photo", resolvedUris.first()).apply {
+                        for (i in 1 until resolvedUris.size) {
+                            addItem(android.content.ClipData.Item(resolvedUris[i]))
+                        }
+                    }
+                }
             }
             startActivity(targetIntent)
         }

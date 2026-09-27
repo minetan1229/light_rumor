@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <filesystem>
 
 #if defined(LIGHT_RUMOR_ENABLE_WEBP)
 #include <webp/encode.h>
@@ -13,6 +14,46 @@
 namespace lightrumor {
 
 namespace {
+
+// Atomic file write helper: writes to tmpPath, flushes, checks stream status, and renames.
+template <typename F>
+bool safeAtomicWrite(const std::string& targetPath, F&& writeFunc) {
+    if (targetPath.empty()) return false;
+    std::string tmpPath = targetPath + ".tmp";
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    bool writeSuccess = false;
+    {
+        std::ofstream file(tmpPath, std::ios::binary);
+        if (!file.is_open()) {
+            return false;
+        }
+        writeSuccess = writeFunc(file);
+        if (writeSuccess) {
+            file.flush();
+            if (file.bad() || file.fail()) {
+                writeSuccess = false;
+            }
+        }
+        file.close();
+    }
+
+    if (!writeSuccess) {
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+
+    // Atomic rename to final path
+    std::filesystem::rename(tmpPath, targetPath, ec);
+    if (ec) {
+        std::cerr << "[ImageWriter] Failed to rename temp file to target: " << ec.message() << std::endl;
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
+}
+
 
 // Helper to write little-endian values
 inline void writeU16LE(std::vector<uint8_t>& buf, uint16_t val) {
@@ -41,6 +82,37 @@ struct IFDEntry {
     uint32_t valueOrOffset;
     std::vector<uint8_t> data; // if size > 4
 };
+
+inline void calculateExposureRational(double exposureTime, uint32_t& num, uint32_t& den) {
+    if (exposureTime <= 0.0) {
+        num = 1;
+        den = 250;
+        return;
+    }
+    if (exposureTime >= 1.0) {
+        // e.g. 30 seconds -> 30/1, 2.5 seconds -> 5/2 or 25/10
+        double rounded = std::round(exposureTime);
+        if (std::abs(exposureTime - rounded) < 1e-4) {
+            num = static_cast<uint32_t>(rounded);
+            den = 1;
+        } else {
+            num = static_cast<uint32_t>(std::round(exposureTime * 1000.0));
+            den = 1000;
+        }
+    } else {
+        // e.g. 0.004 -> 1/250, 0.5 -> 1/2
+        double inv = 1.0 / exposureTime;
+        double roundedInv = std::round(inv);
+        if (std::abs(inv - roundedInv) < 0.01) {
+            num = 1;
+            den = static_cast<uint32_t>(roundedInv);
+        } else {
+            num = static_cast<uint32_t>(std::round(exposureTime * 10000.0));
+            den = 10000;
+        }
+    }
+    if (den == 0) den = 1;
+}
 
 } // namespace
 
@@ -126,8 +198,8 @@ std::vector<uint8_t> ImageWriter::buildExifPayload(const ExifMetadata& metadata)
     // Populate Exif SubIFD
     // Exposure Time
     uint32_t expNum = 1;
-    uint32_t expDen = metadata.exposureTime > 0 ? static_cast<uint32_t>(std::round(1.0 / metadata.exposureTime)) : 250;
-    if (expDen == 0) expDen = 1;
+    uint32_t expDen = 250;
+    calculateExposureRational(metadata.exposureTime, expNum, expDen);
     addRational(exifEntries, 0x829A, expNum, expDen); // ExposureTime
 
     // F-Number
@@ -740,10 +812,10 @@ bool ImageWriter::writeJPEG(const std::string& filePath,
     if (!writeJPEGMemory(rgbData, width, height, quality, subsampling, metadata, jpeg)) {
         return false;
     }
-    std::ofstream file(filePath, std::ios::binary);
-    if (!file) return false;
-    file.write(reinterpret_cast<const char*>(jpeg.data()), jpeg.size());
-    return true;
+    return safeAtomicWrite(filePath, [&](std::ofstream& file) {
+        file.write(reinterpret_cast<const char*>(jpeg.data()), jpeg.size());
+        return file.good();
+    });
 }
 
 // -------------------------------------------------------------------------
@@ -828,8 +900,10 @@ bool ImageWriter::writeTIFF16(const std::string& filePath,
         addLong(ifd0, 0x8769, 0); // Exif IFD Pointer
 
         // Exif SubIFD
-        uint32_t expDen = metadata->exposureTime > 0 ? static_cast<uint32_t>(std::round(1.0 / metadata->exposureTime)) : 250;
-        addRational(exifSubIFD, 0x829A, 1, expDen); // ExposureTime
+        uint32_t expNum = 1;
+        uint32_t expDen = 250;
+        calculateExposureRational(metadata->exposureTime, expNum, expDen);
+        addRational(exifSubIFD, 0x829A, expNum, expDen); // ExposureTime
         uint32_t fNum = static_cast<uint32_t>(std::round(metadata->fNumber * 10.0));
         addRational(exifSubIFD, 0x829D, fNum, 10); // FNumber
         addShort(exifSubIFD, 0x8827, static_cast<uint16_t>(metadata->isoSpeed)); // ISO
@@ -906,11 +980,11 @@ bool ImageWriter::writeTIFF16(const std::string& filePath,
     tiff.insert(tiff.end(), ifdBody.begin(), ifdBody.end());
     tiff.insert(tiff.end(), dataHeap.begin(), dataHeap.end());
 
-    std::ofstream file(filePath, std::ios::binary);
-    if (!file) return false;
-    file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
-    file.write(reinterpret_cast<const char*>(rgb16Data), pixelByteCount);
-    return true;
+    return safeAtomicWrite(filePath, [&](std::ofstream& file) {
+        file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
+        file.write(reinterpret_cast<const char*>(rgb16Data), pixelByteCount);
+        return file.good();
+    });
 }
 
 bool ImageWriter::writeLinearDNG(const std::string& filePath,
@@ -1019,8 +1093,10 @@ bool ImageWriter::writeLinearDNG(const std::string& filePath,
         addString(ifd0, 0x0132, metadata->dateTimeOriginal);
         addLong(ifd0, 0x8769, 0);
 
-        uint32_t expDen = metadata->exposureTime > 0 ? static_cast<uint32_t>(std::round(1.0 / metadata->exposureTime)) : 250;
-        addRational(exifSubIFD, 0x829A, 1, expDen);
+        uint32_t expNum = 1;
+        uint32_t expDen = 250;
+        calculateExposureRational(metadata->exposureTime, expNum, expDen);
+        addRational(exifSubIFD, 0x829A, expNum, expDen);
         uint32_t fNum = static_cast<uint32_t>(std::round(metadata->fNumber * 10.0));
         addRational(exifSubIFD, 0x829D, fNum, 10);
         addShort(exifSubIFD, 0x8827, static_cast<uint16_t>(metadata->isoSpeed));
@@ -1093,11 +1169,11 @@ bool ImageWriter::writeLinearDNG(const std::string& filePath,
     tiff.insert(tiff.end(), ifdBody.begin(), ifdBody.end());
     tiff.insert(tiff.end(), dataHeap.begin(), dataHeap.end());
 
-    std::ofstream file(filePath, std::ios::binary);
-    if (!file) return false;
-    file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
-    file.write(reinterpret_cast<const char*>(rgb16Data), pixelByteCount);
-    return true;
+    return safeAtomicWrite(filePath, [&](std::ofstream& file) {
+        file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
+        file.write(reinterpret_cast<const char*>(rgb16Data), pixelByteCount);
+        return file.good();
+    });
 }
 
 bool ImageWriter::writeTIFF8(const std::string& filePath,
@@ -1170,8 +1246,10 @@ bool ImageWriter::writeTIFF8(const std::string& filePath,
         addString(ifd0, 0x0132, metadata->dateTimeOriginal);
         addLong(ifd0, 0x8769, 0); // Exif IFD Pointer
 
-        uint32_t expDen = metadata->exposureTime > 0 ? static_cast<uint32_t>(std::round(1.0 / metadata->exposureTime)) : 250;
-        addRational(exifSubIFD, 0x829A, 1, expDen);
+        uint32_t expNum = 1;
+        uint32_t expDen = 250;
+        calculateExposureRational(metadata->exposureTime, expNum, expDen);
+        addRational(exifSubIFD, 0x829A, expNum, expDen);
         uint32_t fNum = static_cast<uint32_t>(std::round(metadata->fNumber * 10.0));
         addRational(exifSubIFD, 0x829D, fNum, 10);
         addShort(exifSubIFD, 0x8827, static_cast<uint16_t>(metadata->isoSpeed));
@@ -1244,11 +1322,11 @@ bool ImageWriter::writeTIFF8(const std::string& filePath,
     tiff.insert(tiff.end(), ifdBody.begin(), ifdBody.end());
     tiff.insert(tiff.end(), dataHeap.begin(), dataHeap.end());
 
-    std::ofstream file(filePath, std::ios::binary);
-    if (!file) return false;
-    file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
-    file.write(reinterpret_cast<const char*>(rgb8Data), pixelByteCount);
-    return true;
+    return safeAtomicWrite(filePath, [&](std::ofstream& file) {
+        file.write(reinterpret_cast<const char*>(tiff.data()), tiff.size());
+        file.write(reinterpret_cast<const char*>(rgb8Data), pixelByteCount);
+        return file.good();
+    });
 }
 
 // Minimal 5x7 ASCII bitmap font (characters 32 to 126)
@@ -1536,24 +1614,20 @@ bool ImageWriter::writeWebP(const std::string& filePath,
         webpExtended[6] = static_cast<uint8_t>((totalRiff >> 16) & 0xFF);
         webpExtended[7] = static_cast<uint8_t>((totalRiff >> 24) & 0xFF);
 
-        std::ofstream out(filePath, std::ios::binary);
-        if (!out) {
-            WebPFree(webpOutput);
-            return false;
-        }
-        out.write(reinterpret_cast<const char*>(webpExtended.data()), webpExtended.size());
+        bool ok = safeAtomicWrite(filePath, [&](std::ofstream& out) {
+            out.write(reinterpret_cast<const char*>(webpExtended.data()), webpExtended.size());
+            return out.good();
+        });
         WebPFree(webpOutput);
-        return true;
+        return ok;
     }
 
-    std::ofstream out(filePath, std::ios::binary);
-    if (!out) {
-        WebPFree(webpOutput);
-        return false;
-    }
-    out.write(reinterpret_cast<const char*>(webpOutput), webpSize);
+    bool ok = safeAtomicWrite(filePath, [&](std::ofstream& out) {
+        out.write(reinterpret_cast<const char*>(webpOutput), webpSize);
+        return out.good();
+    });
     WebPFree(webpOutput);
-    return true;
+    return ok;
 #else
     // Fallback: write valid RIFF/WEBP container
     std::vector<uint8_t> webp;
@@ -1614,10 +1688,10 @@ bool ImageWriter::writeWebP(const std::string& filePath,
     webp[6] = static_cast<uint8_t>((totalRiff >> 16) & 0xFF);
     webp[7] = static_cast<uint8_t>((totalRiff >> 24) & 0xFF);
 
-    std::ofstream out(filePath, std::ios::binary);
-    if (!out) return false;
-    out.write(reinterpret_cast<const char*>(webp.data()), webp.size());
-    return true;
+    return safeAtomicWrite(filePath, [&](std::ofstream& out) {
+        out.write(reinterpret_cast<const char*>(webp.data()), webp.size());
+        return out.good();
+    });
 #endif
 }
 

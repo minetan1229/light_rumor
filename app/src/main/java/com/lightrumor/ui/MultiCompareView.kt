@@ -33,6 +33,7 @@ class SynchronizedZoomState(
     initialScale: Float = 1.0f,
     initialOffset: Offset = Offset.Zero
 ) {
+    var target100Scale by mutableStateOf(2.5f)
     var scale by mutableStateOf(initialScale)
     var offset by mutableStateOf(initialOffset)
 
@@ -42,7 +43,8 @@ class SynchronizedZoomState(
     }
 
     fun zoomTo100() {
-        scale = if (scale >= 2.0f) 1.0f else 2.5f
+        val target = target100Scale.coerceIn(1.5f, 5.0f)
+        scale = if (scale >= target * 0.85f) 1.0f else target
         offset = Offset.Zero
     }
 }
@@ -55,26 +57,38 @@ class SynchronizedZoomState(
 fun MultiCompareView(
     items: List<PhotoItem>,
     cacheManager: CullingCacheManager,
+    editHistoryCatalog: EditHistoryCatalog? = null,
     onCloseCompare: () -> Unit,
-    onSelectWinner: (PhotoItem) -> Unit
+    onSelectWinner: (PhotoItem) -> Unit,
+    onMetadataChanged: ((PhotoItem, CullingItemMetadata) -> Unit)? = null
 ) {
     BackHandler {
         onCloseCompare()
     }
 
     var isFourScreenMode by remember { mutableStateOf(items.size >= 4) }
-    val displayedItems = remember(items, isFourScreenMode) {
-        if (isFourScreenMode) items.take(4) else items.take(2)
+    var selectedIndices by remember(items) {
+        val count = if (items.size >= 4) 4 else items.size.coerceAtMost(2)
+        mutableStateOf(items.indices.take(count).toMutableList())
+    }
+
+    val displayedItems = remember(items, isFourScreenMode, selectedIndices) {
+        val targetCount = if (isFourScreenMode) 4 else 2
+        selectedIndices.take(targetCount).mapNotNull { idx -> items.getOrNull(idx) }
     }
 
     val syncZoomState = remember { SynchronizedZoomState() }
 
     val colors = LightRumorTheme.colors
 
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
     ) {
         // Top HUD Header
         Row(
@@ -202,15 +216,19 @@ fun MultiCompareView(
                             item = displayedItems[0],
                             syncState = syncZoomState,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             modifier = Modifier.weight(1f).fillMaxHeight().border(0.5.dp, colors.borderSubtle),
-                            onFlag = { onSelectWinner(displayedItems[0]) }
+                            onFlag = { onSelectWinner(displayedItems[0]) },
+                            onMetadataChanged = onMetadataChanged
                         )
                         ComparePane(
                             item = displayedItems[1],
                             syncState = syncZoomState,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             modifier = Modifier.weight(1f).fillMaxHeight().border(0.5.dp, colors.borderSubtle),
-                            onFlag = { onSelectWinner(displayedItems[1]) }
+                            onFlag = { onSelectWinner(displayedItems[1]) },
+                            onMetadataChanged = onMetadataChanged
                         )
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -218,15 +236,19 @@ fun MultiCompareView(
                             item = displayedItems[2],
                             syncState = syncZoomState,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             modifier = Modifier.weight(1f).fillMaxHeight().border(0.5.dp, colors.borderSubtle),
-                            onFlag = { onSelectWinner(displayedItems[2]) }
+                            onFlag = { onSelectWinner(displayedItems[2]) },
+                            onMetadataChanged = onMetadataChanged
                         )
                         ComparePane(
                             item = displayedItems[3],
                             syncState = syncZoomState,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             modifier = Modifier.weight(1f).fillMaxHeight().border(0.5.dp, colors.borderSubtle),
-                            onFlag = { onSelectWinner(displayedItems[3]) }
+                            onFlag = { onSelectWinner(displayedItems[3]) },
+                            onMetadataChanged = onMetadataChanged
                         )
                     }
                 }
@@ -238,8 +260,10 @@ fun MultiCompareView(
                             item = item,
                             syncState = syncZoomState,
                             cacheManager = cacheManager,
+                            editHistoryCatalog = editHistoryCatalog,
                             modifier = Modifier.weight(1f).fillMaxHeight().border(0.5.dp, colors.borderSubtle),
-                            onFlag = { onSelectWinner(item) }
+                            onFlag = { onSelectWinner(item) },
+                            onMetadataChanged = onMetadataChanged
                         )
                     }
                 }
@@ -253,12 +277,14 @@ private fun ComparePane(
     item: PhotoItem,
     syncState: SynchronizedZoomState,
     cacheManager: CullingCacheManager,
+    editHistoryCatalog: EditHistoryCatalog?,
     modifier: Modifier = Modifier,
-    onFlag: () -> Unit
+    onFlag: () -> Unit,
+    onMetadataChanged: ((PhotoItem, CullingItemMetadata) -> Unit)? = null
 ) {
     val colors = LightRumorTheme.colors
     var bitmap by remember(item.uri) {
-        mutableStateOf<Bitmap?>(cacheManager.getFromMemory(item.filePath.ifEmpty { item.uri.toString() }))
+        mutableStateOf<Bitmap?>(cacheManager.getFromMemory(item))
     }
 
     LaunchedEffect(item.uri) {
@@ -267,8 +293,13 @@ private fun ComparePane(
         }
     }
 
-    val isPicked = item.metadata.pickStatus == PickStatus.PICKED
-    val isRejected = item.metadata.pickStatus == PickStatus.REJECTED
+    // Reactive Compose state for pickStatus so UI updates immediately when toggled
+    var currentPickStatus by remember(item.uri, item.metadata.pickStatus) {
+        mutableStateOf(item.metadata.pickStatus)
+    }
+
+    val isPicked = currentPickStatus == PickStatus.PICKED
+    val isRejected = currentPickStatus == PickStatus.REJECTED
 
     Box(
         modifier = modifier
@@ -277,9 +308,10 @@ private fun ComparePane(
             .padding(2.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        val currentBitmap = bitmap
+        if (currentBitmap != null) {
             Image(
-                bitmap = bitmap!!.asImageBitmap(),
+                bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = item.fileName,
                 modifier = Modifier
                     .fillMaxSize()
@@ -344,9 +376,25 @@ private fun ComparePane(
                 .background(if (isPicked) colors.statusPick else colors.surfaceElevated, RoundedCornerShape(2.dp))
                 .border(1.dp, if (isPicked) colors.statusPick else colors.borderStrong, RoundedCornerShape(2.dp))
                 .clickable {
-                    item.metadata.pickStatus = if (isPicked) PickStatus.NONE else PickStatus.PICKED
-                    XmpSidecarManager.scheduleSaveSidecar(item.filePath, item.metadata, item.developParams)
-                    if (item.metadata.pickStatus == PickStatus.PICKED) onFlag()
+                    val newStatus = if (isPicked) PickStatus.NONE else PickStatus.PICKED
+                    val updated = item.metadata.copy(pickStatus = newStatus)
+                    item.metadata = updated
+                    currentPickStatus = newStatus
+
+                    editHistoryCatalog?.saveMetadataOnly(
+                        uri = item.uri.toString(),
+                        fileName = item.fileName,
+                        filePath = item.filePath,
+                        metadata = updated,
+                        params = item.developParams
+                    )
+                    XmpSidecarManager.scheduleSaveSidecar(item.filePath, updated, item.developParams)
+
+                    onMetadataChanged?.invoke(item, updated)
+
+                    if (newStatus == PickStatus.PICKED) {
+                        onFlag()
+                    }
                 }
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {

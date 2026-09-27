@@ -16,6 +16,7 @@ class EditHistoryCatalog(context: Context) {
     companion object {
         private const val PREFS_NAME = "light_rumor_catalog"
         private const val KEY_HISTORY = "edit_history"
+        private const val KEY_STORE = "catalog_store_entries"
         private const val MAX_ENTRIES = 50
         fun paramsToJson(params: DevelopmentParams): String {
             val obj = JSONObject()
@@ -466,14 +467,98 @@ class EditHistoryCatalog(context: Context) {
         val colorLabel: String = "NONE",
         val captureDate: String = "",
         val cameraModel: String = "",
+        val cameraMake: String = "",
         val lensModel: String = "",
         val fNumber: String = "",
         val exposureTime: String = "",
         val isoSpeed: String = "",
-        val focalLength: String = ""
+        val focalLength: String = "",
+        val width: Int = 0,
+        val height: Int = 0
     )
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun entryToJson(entry: CatalogEntry): JSONObject {
+        val obj = JSONObject()
+        obj.put("uri", entry.uri)
+        obj.put("filePath", entry.filePath)
+        obj.put("fileName", entry.fileName)
+        obj.put("lastEditedAt", entry.lastEditedAt)
+        obj.put("devParamsJson", entry.devParamsJson)
+        obj.put("masksJson", entry.masksJson)
+        obj.put("rating", entry.rating)
+        obj.put("pickStatus", entry.pickStatus)
+        obj.put("colorLabel", entry.colorLabel)
+        obj.put("captureDate", entry.captureDate)
+        obj.put("cameraModel", entry.cameraModel)
+        obj.put("cameraMake", entry.cameraMake)
+        obj.put("lensModel", entry.lensModel)
+        obj.put("fNumber", entry.fNumber)
+        obj.put("exposureTime", entry.exposureTime)
+        obj.put("isoSpeed", entry.isoSpeed)
+        obj.put("focalLength", entry.focalLength)
+        obj.put("width", entry.width)
+        obj.put("height", entry.height)
+        return obj
+    }
+
+    private fun jsonToEntry(obj: JSONObject): CatalogEntry {
+        return CatalogEntry(
+            uri = obj.getString("uri"),
+            filePath = if (obj.has("filePath")) obj.getString("filePath") else "",
+            fileName = if (obj.has("fileName")) obj.getString("fileName") else "",
+            lastEditedAt = if (obj.has("lastEditedAt")) obj.getLong("lastEditedAt") else 0L,
+            devParamsJson = if (obj.has("devParamsJson")) obj.getString("devParamsJson") else "",
+            masksJson = if (obj.has("masksJson")) obj.getString("masksJson") else "",
+            rating = if (obj.has("rating")) obj.getInt("rating") else 0,
+            pickStatus = if (obj.has("pickStatus")) obj.getString("pickStatus") else "NONE",
+            colorLabel = if (obj.has("colorLabel")) obj.getString("colorLabel") else "NONE",
+            captureDate = if (obj.has("captureDate")) obj.getString("captureDate") else "",
+            cameraModel = if (obj.has("cameraModel")) obj.getString("cameraModel") else "",
+            cameraMake = if (obj.has("cameraMake")) obj.getString("cameraMake") else "",
+            lensModel = if (obj.has("lensModel")) obj.getString("lensModel") else "",
+            fNumber = if (obj.has("fNumber")) obj.getString("fNumber") else "",
+            exposureTime = if (obj.has("exposureTime")) obj.getString("exposureTime") else "",
+            isoSpeed = if (obj.has("isoSpeed")) obj.getString("isoSpeed") else "",
+            focalLength = if (obj.has("focalLength")) obj.getString("focalLength") else "",
+            width = if (obj.has("width")) obj.getInt("width") else 0,
+            height = if (obj.has("height")) obj.getInt("height") else 0
+        )
+    }
+
+    @Synchronized
+    private fun getAllStoreMap(): MutableMap<String, CatalogEntry> {
+        val map = mutableMapOf<String, CatalogEntry>()
+        val storeJson = prefs.getString(KEY_STORE, null)
+        if (storeJson != null) {
+            try {
+                val array = JSONArray(storeJson)
+                for (i in 0 until array.length()) {
+                    val entry = jsonToEntry(array.getJSONObject(i))
+                    map[entry.uri] = entry
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        } else {
+            // Migrate from legacy KEY_HISTORY if KEY_STORE was not set
+            val legacyRecent = getRecentEntries()
+            for (entry in legacyRecent) {
+                map[entry.uri] = entry
+            }
+        }
+        return map
+    }
+
+    @Synchronized
+    private fun saveStoreMap(map: Map<String, CatalogEntry>) {
+        val array = JSONArray()
+        for (entry in map.values) {
+            array.put(entryToJson(entry))
+        }
+        prefs.edit().putString(KEY_STORE, array.toString()).apply()
+    }
 
     @Synchronized
     fun saveEntry(
@@ -484,21 +569,23 @@ class EditHistoryCatalog(context: Context) {
         metadata: CullingItemMetadata? = null,
         masks: List<MaskLayerState>? = null
     ) {
-        val currentEntries = getRecentEntries().toMutableList()
-        val existing = currentEntries.find { it.uri == uri }
-        currentEntries.removeAll { it.uri == uri }
+        val storeMap = getAllStoreMap()
+        val existing = storeMap[uri]
 
         val resolvedFilePath = if (filePath.isNotEmpty()) filePath else (existing?.filePath ?: "")
         val resolvedRating = metadata?.rating ?: existing?.rating ?: 0
         val resolvedPickStatus = metadata?.pickStatus?.name ?: existing?.pickStatus ?: "NONE"
         val resolvedColorLabel = metadata?.colorLabel?.name ?: existing?.colorLabel ?: "NONE"
-        val resolvedCaptureDate = metadata?.captureDate?.ifEmpty { null } ?: existing?.captureDate ?: ""
-        val resolvedCameraModel = metadata?.cameraModel?.ifEmpty { null } ?: existing?.cameraModel ?: ""
-        val resolvedLensModel = metadata?.lensModel?.ifEmpty { null } ?: existing?.lensModel ?: ""
-        val resolvedFNumber = metadata?.fNumber?.ifEmpty { null } ?: existing?.fNumber ?: ""
-        val resolvedExposureTime = metadata?.exposureTime?.ifEmpty { null } ?: existing?.exposureTime ?: ""
-        val resolvedIsoSpeed = metadata?.isoSpeed?.ifEmpty { null } ?: existing?.isoSpeed ?: ""
-        val resolvedFocalLength = metadata?.focalLength?.ifEmpty { null } ?: existing?.focalLength ?: ""
+        val resolvedCaptureDate = metadata?.captureDate ?: (existing?.captureDate ?: "")
+        val resolvedCameraModel = metadata?.cameraModel ?: (existing?.cameraModel ?: "")
+        val resolvedCameraMake = metadata?.cameraMake ?: (existing?.cameraMake ?: "")
+        val resolvedLensModel = metadata?.lensModel ?: (existing?.lensModel ?: "")
+        val resolvedFNumber = metadata?.fNumber ?: (existing?.fNumber ?: "")
+        val resolvedExposureTime = metadata?.exposureTime ?: (existing?.exposureTime ?: "")
+        val resolvedIsoSpeed = metadata?.isoSpeed ?: (existing?.isoSpeed ?: "")
+        val resolvedFocalLength = metadata?.focalLength ?: (existing?.focalLength ?: "")
+        val resolvedWidth = if ((metadata?.width ?: 0) > 0) metadata!!.width else (existing?.width ?: 0)
+        val resolvedHeight = if ((metadata?.height ?: 0) > 0) metadata!!.height else (existing?.height ?: 0)
         val resolvedMasksJson = if (masks != null) masksToJson(masks) else (existing?.masksJson ?: "")
 
         val newEntry = CatalogEntry(
@@ -513,13 +600,23 @@ class EditHistoryCatalog(context: Context) {
             colorLabel = resolvedColorLabel,
             captureDate = resolvedCaptureDate,
             cameraModel = resolvedCameraModel,
+            cameraMake = resolvedCameraMake,
             lensModel = resolvedLensModel,
             fNumber = resolvedFNumber,
             exposureTime = resolvedExposureTime,
             isoSpeed = resolvedIsoSpeed,
-            focalLength = resolvedFocalLength
+            focalLength = resolvedFocalLength,
+            width = resolvedWidth,
+            height = resolvedHeight
         )
 
+        // 1. Always persist permanently in storeMap (NO 50 LIMIT DELETION)
+        storeMap[uri] = newEntry
+        saveStoreMap(storeMap)
+
+        // 2. Maintain recent 50 history entries for quick access
+        val currentEntries = getRecentEntries().toMutableList()
+        currentEntries.removeAll { it.uri == uri }
         currentEntries.add(0, newEntry)
 
         if (currentEntries.size > MAX_ENTRIES) {
@@ -528,26 +625,8 @@ class EditHistoryCatalog(context: Context) {
 
         val jsonArray = JSONArray()
         for (entry in currentEntries) {
-            val obj = JSONObject()
-            obj.put("uri", entry.uri)
-            obj.put("filePath", entry.filePath)
-            obj.put("fileName", entry.fileName)
-            obj.put("lastEditedAt", entry.lastEditedAt)
-            obj.put("devParamsJson", entry.devParamsJson)
-            obj.put("masksJson", entry.masksJson)
-            obj.put("rating", entry.rating)
-            obj.put("pickStatus", entry.pickStatus)
-            obj.put("colorLabel", entry.colorLabel)
-            obj.put("captureDate", entry.captureDate)
-            obj.put("cameraModel", entry.cameraModel)
-            obj.put("lensModel", entry.lensModel)
-            obj.put("fNumber", entry.fNumber)
-            obj.put("exposureTime", entry.exposureTime)
-            obj.put("isoSpeed", entry.isoSpeed)
-            obj.put("focalLength", entry.focalLength)
-            jsonArray.put(obj)
+            jsonArray.put(entryToJson(entry))
         }
-
         prefs.edit().putString(KEY_HISTORY, jsonArray.toString()).apply()
     }
 
@@ -590,26 +669,7 @@ class EditHistoryCatalog(context: Context) {
             val jsonArray = JSONArray(jsonStr)
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
-                list.add(
-                    CatalogEntry(
-                        uri = obj.getString("uri"),
-                        filePath = if (obj.has("filePath")) obj.getString("filePath") else "",
-                        fileName = if (obj.has("fileName")) obj.getString("fileName") else "",
-                        lastEditedAt = if (obj.has("lastEditedAt")) obj.getLong("lastEditedAt") else 0L,
-                        devParamsJson = if (obj.has("devParamsJson")) obj.getString("devParamsJson") else "",
-                        masksJson = if (obj.has("masksJson")) obj.getString("masksJson") else "",
-                        rating = if (obj.has("rating")) obj.getInt("rating") else 0,
-                        pickStatus = if (obj.has("pickStatus")) obj.getString("pickStatus") else "NONE",
-                        colorLabel = if (obj.has("colorLabel")) obj.getString("colorLabel") else "NONE",
-                        captureDate = if (obj.has("captureDate")) obj.getString("captureDate") else "",
-                        cameraModel = if (obj.has("cameraModel")) obj.getString("cameraModel") else "",
-                        lensModel = if (obj.has("lensModel")) obj.getString("lensModel") else "",
-                        fNumber = if (obj.has("fNumber")) obj.getString("fNumber") else "",
-                        exposureTime = if (obj.has("exposureTime")) obj.getString("exposureTime") else "",
-                        isoSpeed = if (obj.has("isoSpeed")) obj.getString("isoSpeed") else "",
-                        focalLength = if (obj.has("focalLength")) obj.getString("focalLength") else ""
-                    )
-                )
+                list.add(jsonToEntry(obj))
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -621,8 +681,10 @@ class EditHistoryCatalog(context: Context) {
         getRecentEntries()
     }
 
+    @Synchronized
     fun getEntryForUri(uri: String): CatalogEntry? {
-        return getRecentEntries().find { it.uri == uri }
+        val storeMap = getAllStoreMap()
+        return storeMap[uri] ?: getRecentEntries().find { it.uri == uri }
     }
 
     fun getParamsForUri(uri: String): DevelopmentParams? {
@@ -648,12 +710,15 @@ class EditHistoryCatalog(context: Context) {
                 meta.colorLabel = ColorLabel.valueOf(entry.colorLabel)
             } catch (_: Exception) {}
         }
-        if (entry.cameraModel.isNotEmpty()) meta.cameraModel = entry.cameraModel
-        if (entry.lensModel.isNotEmpty()) meta.lensModel = entry.lensModel
-        if (entry.fNumber.isNotEmpty()) meta.fNumber = entry.fNumber
-        if (entry.exposureTime.isNotEmpty()) meta.exposureTime = entry.exposureTime
-        if (entry.isoSpeed.isNotEmpty()) meta.isoSpeed = entry.isoSpeed
-        if (entry.focalLength.isNotEmpty()) meta.focalLength = entry.focalLength
+        meta.cameraModel = entry.cameraModel
+        meta.cameraMake = entry.cameraMake
+        meta.lensModel = entry.lensModel
+        meta.fNumber = entry.fNumber
+        meta.exposureTime = entry.exposureTime
+        meta.isoSpeed = entry.isoSpeed
+        meta.focalLength = entry.focalLength
         if (entry.captureDate.isNotEmpty() && meta.captureDate.isEmpty()) meta.captureDate = entry.captureDate
+        if (entry.width > 0) meta.width = entry.width
+        if (entry.height > 0) meta.height = entry.height
     }
 }

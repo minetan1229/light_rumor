@@ -182,4 +182,14 @@ if(NOT ANDROID)
     add_custom_target(apex_phase4_test DEPENDS light_rumor_phase4_test)
     add_custom_target(apex_phase5_test DEPENDS light_rumor_phase5_test)
     add_custom_target(apex_phase6_test DEPENDS light_rumor_phase6_test)
+
+    # CTest registration
+    enable_testing()
+    add_test(NAME phase1_test COMMAND light_rumor_phase1_test)
+    add_test(NAME phase2_test COMMAND light_rumor_phase2_test)
+    add_test(NAME phase3_test COMMAND light_rumor_phase3_test)
+    add_test(NAME phase4_test COMMAND light_rumor_phase4_test)
+    add_test(NAME phase5_test COMMAND light_rumor_phase5_test)
+    add_test(NAME phase6_test COMMAND light_rumor_phase6_test)
 endif()
+

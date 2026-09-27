@@ -1,5 +1,8 @@
 package com.lightrumor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import java.util.UUID
 
 /**
@@ -51,6 +54,14 @@ class HistoryManager(
     private var currentNodeId: String
     private var activeBranchId: Int = 0
     private var nextBranchId: Int = 1
+
+    /**
+     * Observable revision counter for Jetpack Compose UI reactivity.
+     */
+    var revision by mutableIntStateOf(0)
+        private set
+
+    fun getCurrentNodeId(): String = currentNodeId
 
     init {
         val rootNode = HistoryNode(
@@ -121,6 +132,7 @@ class HistoryManager(
         branches.find { it.branchId == assignedBranchId }?.activeLeafNodeId = newNode.id
 
         evictNodesIfNeeded()
+        revision++
 
         return newNode
     }
@@ -133,6 +145,7 @@ class HistoryManager(
         val parentId = current.parentId ?: return null
         val parent = nodes[parentId] ?: return null
         currentNodeId = parent.id
+        revision++
         return parent
     }
 
@@ -151,6 +164,7 @@ class HistoryManager(
         val nextNode = nodes[nextId] ?: return null
         currentNodeId = nextNode.id
         activeBranchId = nextNode.branchId
+        revision++
         return nextNode
     }
 
@@ -168,6 +182,7 @@ class HistoryManager(
         }
         if (curr != null) {
             currentNodeId = curr.id
+            revision++
         }
         return curr
     }
@@ -179,6 +194,7 @@ class HistoryManager(
         val node = nodes[nodeId] ?: return null
         currentNodeId = node.id
         activeBranchId = node.branchId
+        revision++
         return node
     }
 
@@ -190,6 +206,7 @@ class HistoryManager(
         activeBranchId = branchId
         val targetNode = nodes[branch.activeLeafNodeId] ?: return null
         currentNodeId = targetNode.id
+        revision++
         return targetNode
     }
 

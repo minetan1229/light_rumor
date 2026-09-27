@@ -41,10 +41,13 @@ fun AnalogReelHistoryBar(
     modifier: Modifier = Modifier
 ) {
     val colors = LightRumorTheme.colors
-    val timeline = historyManager.getActiveLinearTimeline()
-    val currentNode = historyManager.getCurrentNode()
-    val branches = historyManager.getBranches()
-    val activeBranchId = historyManager.getActiveBranchId()
+    // Observe historyManager revision and currentNodeId to ensure recomposition on every history navigation / edit
+    val revision = historyManager.revision
+    val currentNodeId = historyManager.getCurrentNodeId()
+    val timeline = remember(revision, currentNodeId) { historyManager.getActiveLinearTimeline() }
+    val currentNode = remember(revision, currentNodeId) { historyManager.getCurrentNode() }
+    val branches = remember(revision, currentNodeId) { historyManager.getBranches() }
+    val activeBranchId = remember(revision, currentNodeId) { historyManager.getActiveBranchId() }
 
     var dragAccumulator by remember { mutableStateOf(0f) }
 

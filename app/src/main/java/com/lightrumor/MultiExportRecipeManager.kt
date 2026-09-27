@@ -109,6 +109,7 @@ class MultiExportRecipeManager(
         baseFilename: String,
         params: DevelopmentParams,
         recipes: List<ExportRecipeConfig> = STANDARD_MASTER_RECIPES,
+        masks: List<MaskLayerState> = emptyList(),
         watermark: ExifWatermarkConfig = ExifWatermarkConfig(),
         context: android.content.Context? = null,
         progressListener: (MultiExportProgress) -> Unit
@@ -163,6 +164,7 @@ class MultiExportRecipeManager(
                     outputPath = outFile,
                     config = config,
                     params = recipeParams,
+                    masks = masks,
                     callback = object : ProgressCallback {
                         override fun onProgress(progressPercent: Float, statusMessage: String) {
                             if (!coroutineScope.isActive || isCancelled.get()) return

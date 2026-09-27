@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -53,8 +54,9 @@ class CullingCacheManager(
         return memoryCache.get(md5(keyOrRaw))
     }
 
-    fun getFromMemory(item: PhotoItem): Bitmap? {
-        return memoryCache.get(getCacheKey(item))
+    fun getFromMemory(item: PhotoItem, targetWidth: Int = 1440, targetHeight: Int = 1440): Bitmap? {
+        val key = getCacheKey(item, targetWidth, targetHeight)
+        return memoryCache.get(key) ?: memoryCache.get(getCacheKey(item, 0, 0))
     }
 
     /**
@@ -67,7 +69,7 @@ class CullingCacheManager(
         targetHeight: Int = 1440,
         onLoaded: (Bitmap) -> Unit
     ) {
-        val key = getCacheKey(item)
+        val key = getCacheKey(item, targetWidth, targetHeight)
         val memCached = memoryCache.get(key)
         if (memCached != null) {
             onLoaded(memCached)
@@ -89,7 +91,46 @@ class CullingCacheManager(
             val loadedBmp = ThumbnailLoader.loadPreviewBitmap(context, item, targetWidth, targetHeight)
             if (loadedBmp != null) {
                 memoryCache.put(key, loadedBmp)
-                saveToDisk(key, loadedBmp)
+                saveToDisk(key, loadedBmp, isLossless = false)
+                withContext(Dispatchers.Main) {
+                    onLoaded(loadedBmp)
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads high-definition master development bitmap without relying on tiny system thumbnails.
+     * Caches in memory under dedicated develop key to avoid eviction from rapid culling flicking.
+     */
+    fun loadDevelopStudioBitmap(
+        item: PhotoItem,
+        targetWidth: Int = 2560,
+        targetHeight: Int = 2560,
+        onLoaded: (Bitmap) -> Unit
+    ) {
+        val devKey = "dev_" + getCacheKey(item, targetWidth, targetHeight)
+        val memCached = memoryCache.get(devKey)
+        if (memCached != null) {
+            onLoaded(memCached)
+            return
+        }
+
+        scope.launch {
+            val diskBmp = loadFromDisk(devKey)
+            if (diskBmp != null) {
+                memoryCache.put(devKey, diskBmp)
+                withContext(Dispatchers.Main) {
+                    onLoaded(diskBmp)
+                }
+                return@launch
+            }
+
+            val loadedBmp = ThumbnailLoader.loadDevelopBitmap(context, item, targetWidth, targetHeight)
+            if (loadedBmp != null) {
+                memoryCache.put(devKey, loadedBmp)
+                // Use lossless PNG for development preview to prevent generation loss and preserve alpha
+                saveToDisk(devKey, loadedBmp, isLossless = true)
                 withContext(Dispatchers.Main) {
                     onLoaded(loadedBmp)
                 }
@@ -119,12 +160,12 @@ class CullingCacheManager(
                 val idx = currentIndex + offset
                 if (idx in items.indices) {
                     val targetItem = items[idx]
-                    val key = getCacheKey(targetItem)
+                    val key = getCacheKey(targetItem, 1440, 1440)
                     if (memoryCache.get(key) == null) {
                         val bmp = loadFromDisk(key) ?: ThumbnailLoader.loadPreviewBitmap(context, targetItem)
                         if (bmp != null) {
                             memoryCache.put(key, bmp)
-                            saveToDisk(key, bmp)
+                            saveToDisk(key, bmp, isLossless = false)
                         }
                     }
                 }
@@ -145,12 +186,51 @@ class CullingCacheManager(
      */
     fun cancel() {
         currentPrefetchJob?.cancel()
-        scope.cancel()
+        scope.coroutineContext.cancelChildren()
     }
 
-    private fun getCacheKey(item: PhotoItem): String {
+    private fun getFileTimestampAndSize(item: PhotoItem): Pair<Long, Long> {
+        val path = item.filePath
+        if (path.isNotEmpty()) {
+            val f = File(path)
+            if (f.exists()) {
+                return Pair(f.lastModified(), f.length())
+            }
+        }
+        if (context != null && item.uri.scheme == "content") {
+            try {
+                context.contentResolver.query(
+                    item.uri,
+                    arrayOf(
+                        android.provider.OpenableColumns.SIZE,
+                        android.provider.MediaStore.MediaColumns.DATE_MODIFIED
+                    ),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val sizeIdx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        val modIdx = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DATE_MODIFIED)
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                        val mod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                        return Pair(mod, size)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return Pair(0L, 0L)
+    }
+
+    private fun getCacheKey(item: PhotoItem, targetWidth: Int = 0, targetHeight: Int = 0): String {
         val raw = item.filePath.ifEmpty { item.uri.toString() }
-        return md5(raw)
+        val (lastMod, size) = getFileTimestampAndSize(item)
+        // Group resolution into buckets: e.g. 360 (list), 1440 (culling/compare), 2560 (studio)
+        val bucket = when {
+            targetWidth <= 0 || targetHeight <= 0 -> 0
+            maxOf(targetWidth, targetHeight) <= 480 -> 360
+            maxOf(targetWidth, targetHeight) <= 1600 -> 1440
+            else -> 2560
+        }
+        return md5("${raw}_${lastMod}_${size}_${bucket}")
     }
 
     private fun loadFromDisk(key: String): Bitmap? {
@@ -163,13 +243,17 @@ class CullingCacheManager(
         }
     }
 
-    private suspend fun saveToDisk(key: String, bitmap: Bitmap) {
+    private suspend fun saveToDisk(key: String, bitmap: Bitmap, isLossless: Boolean = false) {
         val dir = diskCacheDir ?: return
         mutex.withLock {
             try {
                 val file = File(dir, "$key.cache")
                 FileOutputStream(file).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    if (isLossless) {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    } else {
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    }
                 }
                 trimDiskCacheIfNeeded(dir, maxBytes = 250L * 1024L * 1024L)
             } catch (e: Throwable) {

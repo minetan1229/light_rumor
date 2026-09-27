@@ -251,11 +251,14 @@ void main() {
     col = recoverHighlights(col, params.highlights);
     col = liftShadows(col, params.shadows);
 
-    // 5. Contrast (S-curve around 0.18 middle gray pivot)
+    // 5. Contrast (S-curve around 0.18 middle gray pivot with HDR highlight preservation)
     if (abs(params.contrast) > 1e-5) {
         float factor = params.contrast * 0.6;
         vec3 colBelow = 0.18 * pow(max(col / 0.18, vec3(0.0)), vec3(1.0 + factor));
-        vec3 colAbove = 1.0 - (1.0 - 0.18) * pow(max((vec3(1.0) - col) / (1.0 - 0.18), vec3(0.0)), vec3(1.0 + factor));
+        vec3 normAbove = max((vec3(1.0) - col) / (1.0 - 0.18), vec3(0.0));
+        vec3 colAbove = 1.0 - (1.0 - 0.18) * pow(normAbove, vec3(1.0 + factor));
+        vec3 hdrExtension = vec3(1.0) + (col - vec3(1.0)) * max(vec3(0.1), vec3(1.0 + factor));
+        colAbove = mix(colAbove, hdrExtension, step(vec3(1.0), col));
         col = mix(colBelow, max(vec3(0.18), colAbove), step(vec3(0.18), col));
     }
 

@@ -529,19 +529,7 @@ bool RawDecoder::extractEmbeddedThumbnailFromBuffer(const uint8_t* data,
         return true;
     }
 
-    // 3. Fallback: synthesize a fast, crisp 320x240 preview JPEG
-    outWidth = 320;
-    outHeight = 240;
-    std::vector<uint8_t> rgb(static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 3);
-    for (int32_t y = 0; y < outHeight; ++y) {
-        for (int32_t x = 0; x < outWidth; ++x) {
-            size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(outWidth) + x) * 3;
-            rgb[idx + 0] = static_cast<uint8_t>(40 + (x * 120) / outWidth);
-            rgb[idx + 1] = static_cast<uint8_t>(60 + (y * 100) / outHeight);
-            rgb[idx + 2] = static_cast<uint8_t>(100 + ((outWidth - x) * 80) / outWidth);
-        }
-    }
-    return ImageWriter::writeJPEGMemory(rgb.data(), outWidth, outHeight, 85, ChromaSubsampling::YUV420, nullptr, outJpegBytes);
+    return false;
 }
 
 bool RawDecoder::extractEmbeddedThumbnail(const std::string& filePath,

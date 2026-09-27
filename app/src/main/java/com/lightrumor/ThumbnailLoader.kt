@@ -66,10 +66,22 @@ object ThumbnailLoader {
         targetHeight: Int = 1440
     ): Bitmap? = withContext(Dispatchers.IO) {
         try {
-            // 1. Android 10+ (API 29+) System Native Fast Thumbnail API (<5ms)
-            if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && item.uri.scheme == "content") {
+            // 1. If it's a RAW file with a direct path, attempt native embedded high-res thumbnail extraction (<10ms)
+            if (item.filePath.isNotEmpty() && isRawFile(item.filePath)) {
+                val thumbBytes = LightRumorNativeEngine.extractThumbnailBytes(item.filePath)
+                if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                    val bmp = decodeSampledBitmapFromByteArray(thumbBytes, targetWidth, targetHeight)
+                    if (bmp != null) {
+                        return@withContext fixOrientationFromSource(context, item.uri, item.filePath, bmp)
+                    }
+                }
+            }
+
+            // 2. Android 10+ (API 29+) System Native Fast Thumbnail API (<5ms)
+            // Note: Verify returned thumbnail is not too low-res (e.g. < 720px), otherwise fallback to direct decode
+            if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && item.uri.scheme == "content" && !isRawFile(item.fileName)) {
                 try {
-                    val size = android.util.Size(targetWidth.coerceAtMost(1080), targetHeight.coerceAtMost(1080))
+                    val size = android.util.Size(targetWidth.coerceAtMost(1440), targetHeight.coerceAtMost(1440))
                     val nativeThumb = context.contentResolver.loadThumbnail(item.uri, size, null)
                     val softThumb = if (nativeThumb.config == Bitmap.Config.HARDWARE) {
                         val copied = nativeThumb.copy(Bitmap.Config.ARGB_8888, false)
@@ -82,28 +94,58 @@ object ThumbnailLoader {
                     } else {
                         nativeThumb
                     }
-                    return@withContext softThumb
+                    if (softThumb.width >= 720 || softThumb.height >= 720) {
+                        return@withContext softThumb
+                    } else {
+                        softThumb.recycle()
+                    }
                 } catch (_: Throwable) {}
             }
 
-            // 2. If it's a RAW file with a direct path, attempt native embedded thumbnail extraction (<10ms)
-            if (item.filePath.isNotEmpty() && isRawFile(item.filePath)) {
-                val thumbBytes = LightRumorNativeEngine.extractThumbnailBytes(item.filePath)
-                if (thumbBytes != null && thumbBytes.isNotEmpty()) {
-                    val bmp = decodeSampledBitmapFromByteArray(thumbBytes, targetWidth, targetHeight)
-                    if (bmp != null) {
-                        return@withContext fixOrientationFromSource(context, item.uri, item.filePath, bmp)
-                    }
-                }
-            }
-
-            // 3. Load via ContentResolver or File with streaming downsampling (OOM safe)
+            // 3. High quality decode via ContentResolver or File with streaming downsampling (OOM safe)
             val bmp = decodeSampledBitmapFromSource(context, item.uri, item.filePath, targetWidth, targetHeight)
             if (bmp != null) {
                 return@withContext fixOrientationFromSource(context, item.uri, item.filePath, bmp)
             }
 
             null
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    /**
+     * Loads full high-definition bitmap specifically for Master Photographic Development Studio.
+     * Bypasses tiny system thumbnail caches to ensure pixel-sharp editing, 1:1 inspection, and rendering.
+     * Targets 2560px (or native resolution if smaller) with safe sampling to prevent OOM.
+     */
+    suspend fun loadDevelopBitmap(
+        context: Context?,
+        item: PhotoItem,
+        targetWidth: Int = 2560,
+        targetHeight: Int = 2560
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            // 1. RAW files: extract large embedded JPEG or native decoded buffer
+            if (item.filePath.isNotEmpty() && isRawFile(item.filePath)) {
+                val thumbBytes = LightRumorNativeEngine.extractThumbnailBytes(item.filePath)
+                if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                    val bmp = decodeSampledBitmapFromByteArray(thumbBytes, targetWidth, targetHeight)
+                    if (bmp != null && (bmp.width >= 1080 || bmp.height >= 1080)) {
+                        return@withContext fixOrientationFromSource(context, item.uri, item.filePath, bmp)
+                    }
+                }
+            }
+
+            // 2. High-precision sampled decode directly from file descriptor or stream
+            val bmp = decodeSampledBitmapFromSource(context, item.uri, item.filePath, targetWidth, targetHeight)
+            if (bmp != null) {
+                return@withContext fixOrientationFromSource(context, item.uri, item.filePath, bmp)
+            }
+
+            // 3. Fallback to preview bitmap if direct decode fails
+            loadPreviewBitmap(context, item, targetWidth, targetHeight)
         } catch (e: Throwable) {
             e.printStackTrace()
             null
@@ -200,6 +242,7 @@ object ThumbnailLoader {
 
     private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
         val (height: Int, width: Int) = options.outHeight to options.outWidth
+        if (reqWidth <= 0 || reqHeight <= 0 || height <= 0 || width <= 0) return 1
         var inSampleSize = 1
 
         if (height > reqHeight || width > reqWidth) {
@@ -225,19 +268,30 @@ object ThumbnailLoader {
         } else if (context != null && uri.scheme == "content") {
             try {
                 // Use openFileDescriptor to decode bounds and image with a single descriptor (avoids double open)
-                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                var decodedViaFd: Bitmap? = null
+                val pfd = try { context.contentResolver.openFileDescriptor(uri, "r") } catch (_: Throwable) { null }
                 if (pfd != null) {
-                    pfd.use {
-                        val fd = it.fileDescriptor
-                        BitmapFactory.decodeFileDescriptor(fd, null, options)
-                        android.system.Os.lseek(fd, 0, android.system.OsConstants.SEEK_SET)
-                        options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight)
-                        options.inJustDecodeBounds = false
-                        options.inPreferredConfig = Bitmap.Config.ARGB_8888
-                        return BitmapFactory.decodeFileDescriptor(fd, null, options)
+                    try {
+                        pfd.use {
+                            val fd = it.fileDescriptor
+                            BitmapFactory.decodeFileDescriptor(fd, null, options)
+                            android.system.Os.lseek(fd, 0, android.system.OsConstants.SEEK_SET)
+                            options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight)
+                            options.inJustDecodeBounds = false
+                            options.inPreferredConfig = Bitmap.Config.ARGB_8888
+                            decodedViaFd = BitmapFactory.decodeFileDescriptor(fd, null, options)
+                        }
+                    } catch (_: Throwable) {
+                        // lseek failed (e.g. non-seekable pipe / content provider)
+                        decodedViaFd = null
                     }
                 }
-                // Fallback for providers that do not support FileDescriptor
+                if (decodedViaFd != null) {
+                    return decodedViaFd
+                }
+
+                // Fallback for providers that do not support FileDescriptor or non-seekable fds
+                options.inJustDecodeBounds = true
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, options)
                 }
@@ -274,6 +328,16 @@ object ThumbnailLoader {
                 ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    // Transpose: rotate 90 and flip horizontally
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    // Transverse: rotate 270 and flip horizontally
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                }
                 else -> return bitmap
             }
             val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
