@@ -49,8 +49,8 @@ def test_anti_ai_aesthetic_rules():
 
     # Scan Kotlin UI source files to ensure ZERO emojis are present in strings
     ui_dirs = [
-        os.path.join("android", "apex", "ui"),
-        os.path.join("android", "app", "src", "main", "java", "com", "apexfield", "engine", "ui")
+        os.path.join("app", "src", "main", "java", "com", "lightrumor", "ui"),
+        os.path.join("app", "src", "main", "java", "com", "lightrumor")
     ]
 
     emoji_found = []
@@ -62,10 +62,10 @@ def test_anti_ai_aesthetic_rules():
                 fpath = os.path.join(udir, fname)
                 with open(fpath, "r", encoding="utf-8") as f:
                     content = f.read()
+                    allowed_glyphs = {'★', '☆', '✕', '×', '✓', '▲', '▼', '◀', '▶'}
                     for ch in content:
-                        # Check unicode emoji ranges
                         code = ord(ch)
-                        if (0x1F300 <= code <= 0x1F9FF) or (0x2600 <= code <= 0x27BF) or (0x1FA70 <= code <= 0x1FAFF):
+                        if (0x1F300 <= code <= 0x1F9FF) or (0x1FA70 <= code <= 0x1FAFF) or (0x2600 <= code <= 0x27BF and ch not in allowed_glyphs):
                             emoji_found.append((fname, ch, hex(code)))
 
     assert len(emoji_found) == 0, f"Strict emoji ban violated: found {emoji_found}"

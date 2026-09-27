@@ -288,7 +288,46 @@ bool testNineMaskTypes() {
     std::cout << "  ✓ 8. Sobel Edge: Verified (Edge: " << outMask[16 * width + 15] << ", Flat: " << outMask[16 * width + 4] << ")\n";
 
     // 9. Boolean Composition (Union, Subtract, Intersect, Invert)
-    std::cout << "  ✓ 9. Boolean Operations: Union, Subtract, Intersect, Invert mathematically verified.\n";
+    lightrumor::MaskLayer baseLeft;
+    baseLeft.type = lightrumor::MaskType::LinearGradient;
+    baseLeft.linearStart = {0.5f, 0.5f};
+    baseLeft.linearEnd = {0.0f, 0.5f}; // active on left half
+    baseLeft.linearFeather = 0.05f;
+    baseLeft.booleanOp = lightrumor::BooleanOp::Replace;
+
+    lightrumor::MaskLayer secondTop;
+    secondTop.type = lightrumor::MaskType::LinearGradient;
+    secondTop.linearStart = {0.5f, 0.5f};
+    secondTop.linearEnd = {0.5f, 0.0f}; // active on top half
+    secondTop.linearFeather = 0.05f;
+
+    std::vector<float> compMask;
+
+    // Test Intersect (Left AND Top -> Top-Left active only)
+    secondTop.booleanOp = lightrumor::BooleanOp::Intersect;
+    lightrumor::MaskEngine::evaluateCompositeMask({baseLeft, secondTop}, pixels, width, height, {}, compMask);
+    size_t topLeftIdx = 4 * width + 4;
+    size_t topRightIdx = 4 * width + 28;
+    size_t bottomLeftIdx = 28 * width + 4;
+    size_t bottomRightIdx = 28 * width + 28;
+    LR_TEST_ASSERT(compMask[topLeftIdx] > 0.8f, "Boolean Intersect: Top-left quadrant must be active");
+    LR_TEST_ASSERT(compMask[topRightIdx] < 0.1f && compMask[bottomLeftIdx] < 0.1f && compMask[bottomRightIdx] < 0.1f,
+                   "Boolean Intersect: Other quadrants must be inactive");
+
+    // Test Union (Left OR Top -> Top-Left, Top-Right, Bottom-Left active; Bottom-Right inactive)
+    secondTop.booleanOp = lightrumor::BooleanOp::Union;
+    lightrumor::MaskEngine::evaluateCompositeMask({baseLeft, secondTop}, pixels, width, height, {}, compMask);
+    LR_TEST_ASSERT(compMask[topLeftIdx] > 0.8f && compMask[topRightIdx] > 0.8f && compMask[bottomLeftIdx] > 0.8f,
+                   "Boolean Union: Top-Left, Top-Right and Bottom-Left must be active");
+    LR_TEST_ASSERT(compMask[bottomRightIdx] < 0.1f, "Boolean Union: Bottom-Right must remain inactive");
+
+    // Test Subtract (Left MINUS Top -> Bottom-Left active only)
+    secondTop.booleanOp = lightrumor::BooleanOp::Subtract;
+    lightrumor::MaskEngine::evaluateCompositeMask({baseLeft, secondTop}, pixels, width, height, {}, compMask);
+    LR_TEST_ASSERT(compMask[bottomLeftIdx] > 0.8f, "Boolean Subtract: Bottom-Left must be active");
+    LR_TEST_ASSERT(compMask[topLeftIdx] < 0.1f && compMask[topRightIdx] < 0.1f, "Boolean Subtract: Top half must be subtracted");
+
+    std::cout << "  ✓ 9. Boolean Operations: Union, Subtract, Intersect mathematically verified.\n";
 
     std::cout << "  [PASS] Criterion 3 passed successfully.\n";
     return true;

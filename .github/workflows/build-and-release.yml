@@ -43,26 +43,19 @@ jobs:
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
+      - name: Build and Run Native C++ Tests
+        run: |
+          cmake -B build-test -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-test --config Release
+          ctest --test-dir build-test --output-on-failure
+
+      - name: Run Android Unit Tests
+        run: |
+          ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build APK with Gradle
         run: |
-          ./gradlew assembleDebug --stacktrace --no-daemon 2>&1 | tee build_log.txt
-        continue-on-error: true
-
-      - name: Verify APK and Capture Error Log if Failed
-        run: |
-          shopt -s globstar nullglob
-          apks=(**/build/outputs/apk/**/*.apk)
-          if [ ${#apks[@]} -eq 0 ]; then
-            echo "Build failed to generate APK. Uploading error log to ci-log branch..."
-            git checkout -B ci-log
-            cp build_log.txt build_error.txt
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add build_error.txt
-            git commit -m "ci: capture build error log"
-            git push -f origin ci-log
-            exit 1
-          fi
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Locate and Stage APK
         run: |
@@ -83,14 +76,6 @@ jobs:
             exit 1
           fi
 
-      - name: Commit APK to Repository
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dist/
-          git commit -m "chore(release): update dist/light_rumor APK [skip ci]" || echo "No changes to commit"
-          git push origin ${{ github.ref_name }}
-
       - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -109,7 +94,7 @@ jobs:
 
           echo "Publishing release for tag: $TAG"
 
-          printf "## 📱 light_rumor Android APK ($TAG)\n\nスマートフォンから直接ダウンロードしてインストールできます：\n\n👉 **[light_rumor $TAG APKをダウンロードしてインストール](https://github.com/minetan1229/light_rumor/raw/master/dist/light_rumor-$TAG.apk)**\n\n### $TAG 更新内容\n- 致命的バグ・安定性の抜本改善（全監査エラー修正：Poisson修復局所メモリ化、現像値永続化、ARGB波形色反転修復、ロケール耐性強化、JNI境界安全性）\n- 端末情報・カメラ機種・レンズ・EXIFの自由変更＆実ファイル直接書き込み保存\n- スライダー操作性の完全修復（ThumbZone水平ドラッグ専用基盤）\n- 写真上での直観的マスク操作＆「欠けたところ」色分け表示\n- カラープロファイル実写サムネイル＆モノクロ統合\n- 端末写真「コレクション」タブ＆まとめて一括選択\n\n### 主な特徴\n- Adobe Lightroom Classic / Capture One / DaVinci Resolve の強みを凝縮\n- 完全手動・32bitリニアRAW現像エンジン（Vulkan / C++20）\n- シネマ級RGB波形モニター（色の波）、フォルスカラー、ゼブラ、フォーカスピーキング\n- 9種の手動マスク、コピースタンプ、XMPプリセット、アナログリール履歴\n- テザー撮影、フォーカススタッキング、星景追尾スタック、ICCソフトプルーフ\n- 完全オフライン（インターネット通信権限なし）\n" > release_notes.md
+          printf "## 📱 light_rumor Android APK ($TAG)\n\nスマートフォンから直接ダウンロードしてインストールできます：\n\n👉 **[light_rumor $TAG APKをダウンロードしてインストール](https://github.com/minetan1229/light_rumor/releases/download/$TAG/light_rumor-$TAG.apk)**\n\n### $TAG 更新内容\n- 致命的バグ・安定性の抜本改善（全監査エラー修正：Poisson修復局所メモリ化、現像値永続化、ARGB波形色反転修復、ロケール耐性強化、JNI境界安全性）\n- 端末情報・カメラ機種・レンズ・EXIFの自由変更＆実ファイル直接書き込み保存\n- スライダー操作性の完全修復（ThumbZone水平ドラッグ専用基盤）\n- 写真上での直観的マスク操作＆「欠けたところ」色分け表示\n- カラープロファイル実写サムネイル＆モノクロ統合\n- 端末写真「コレクション」タブ＆まとめて一括選択\n\n### 主な特徴\n- Adobe Lightroom Classic / Capture One / DaVinci Resolve の強みを凝縮\n- 完全手動・32bitリニアRAW現像エンジン（Vulkan / C++20）\n- シネマ級RGB波形モニター（色の波）、フォルスカラー、ゼブラ、フォーカスピーキング\n- 9種の手動マスク、コピースタンプ、XMPプリセット、アナログリール履歴\n- テザー撮影、フォーカススタッキング、星景追尾スタック、ICCソフトプルーフ\n- 完全オフライン（インターネット通信権限なし）\n" > release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, uploading APK..."
