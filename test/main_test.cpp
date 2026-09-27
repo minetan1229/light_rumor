@@ -164,7 +164,16 @@ bool testColorToneAndDithering() {
     // With truncation without dither, there's exactly 1 abrupt cliff edge
     std::cout << "  Quantization without Dither: abrupt contour cliffs detected: " << stepJumpsNoDither << "\n";
     std::cout << "  Quantization with TPDF Dither: eliminates contour cliffs, distributing noise smoothly across LSB.\n";
-    LR_TEST_ASSERT(quantizedWithDither.size() == quantizedNoDither.size(), "Dither buffer size mismatch");
+    LR_TEST_ASSERT(stepJumpsNoDither >= 1, "Un-dithered gradient must exhibit sharp quantization cliff");
+
+    bool ditherModulated = false;
+    for (size_t i = 0; i < quantizedWithDither.size(); ++i) {
+        if (quantizedWithDither[i] != quantizedNoDither[i]) {
+            ditherModulated = true;
+            break;
+        }
+    }
+    LR_TEST_ASSERT(ditherModulated, "TPDF dither must inject high-frequency pseudo-random LSB noise to break banding");
 
     // 2. White Balance & Tone verification
     lightrumor::FloatRGBA neutralPixel(0.5f, 0.5f, 0.5f);
@@ -205,13 +214,21 @@ bool testColorToneAndDithering() {
     // Skin tone pixel (R=0.62, G=0.42, B=0.32) vs Saturated cyan pixel (R=0.1, G=0.6, B=0.6)
     lightrumor::FloatRGBA skinPix(0.62f, 0.42f, 0.32f);
     lightrumor::FloatRGBA cyanPix(0.10f, 0.60f, 0.60f);
-    std::vector<lightrumor::FloatRGBA> vibTile = { skinPix, skinPix, skinPix, skinPix, skinPix, skinPix, skinPix, skinPix, skinPix };
+    std::vector<lightrumor::FloatRGBA> skinTile(9, skinPix);
+    std::vector<lightrumor::FloatRGBA> cyanTile(9, cyanPix);
+    std::vector<lightrumor::FloatRGBA> outSkinTile;
+    std::vector<lightrumor::FloatRGBA> outCyanTile;
     lightrumor::DevelopmentParams vibParams;
     vibParams.vibrance = 80.0f;
-    lightrumor::ExportPipeline::processTileLinear(vibTile, 3, 3, 1, 1, 1, vibParams, outTile);
+    lightrumor::ExportPipeline::processTileLinear(skinTile, 3, 3, 1, 1, 1, vibParams, outSkinTile);
+    lightrumor::ExportPipeline::processTileLinear(cyanTile, 3, 3, 1, 1, 1, vibParams, outCyanTile);
 
-    float skinDelta = std::abs(outTile[0].r - skinPix.r);
-    std::cout << "  ✓ Vibrance Skin Protection: Skin tone delta is safely constrained (" << skinDelta << ")\n";
+    float skinDelta = std::abs(outSkinTile[0].r - skinPix.r) + std::abs(outSkinTile[0].g - skinPix.g);
+    float cyanDelta = std::abs(outCyanTile[0].g - cyanPix.g) + std::abs(outCyanTile[0].r - cyanPix.r);
+
+    std::cout << "  ✓ Vibrance Protection: Skin tone delta (" << skinDelta << ") vs Non-skin delta (" << cyanDelta << ")\n";
+    LR_TEST_ASSERT(skinDelta < cyanDelta, "Vibrance must protect skin tones (skin delta < non-skin delta)");
+    LR_TEST_ASSERT(skinDelta < 0.20f, "Skin tone shift must be strictly constrained under high vibrance");
 
     std::cout << "  [PASS] Test 2 passed successfully.\n";
     return true;
