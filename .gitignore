@@ -36,3 +36,9 @@ captures/
 *~
 build_desktop/
 __pycache__/
+
+# Archived & Legacy
+no_need/
+
+# Built APKs (publish to GitHub Releases instead of git tracking)
+dist/*.apk
