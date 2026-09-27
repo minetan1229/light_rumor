@@ -43,46 +43,6 @@ enum class CompareMode {
     SideBySide       // 2-Up Side by Side
 }
 
-enum class MaskOverlayColor(val label: String, val color: Color) {
-    RUBY_RED("赤", Color(0xE6E53935)),
-    EMERALD_GREEN("緑", Color(0xE643A047)),
-    OCEAN_CYAN("シアン", Color(0xE600ACC1)),
-    POLAR_WHITE("白", Color(0xE6ECEFF1))
-}
-
-enum class MaskDisplayMode(val label: String) {
-    APPLIED("適用部"),       // マスク内をルビ色表示
-    EXCLUDED("欠けた部"),     // マスク外（非対象）をルビ色表示
-    DUAL_COLOR("両方色分け")  // 適用＝赤、欠けた部＝シアンで2色同時表示
-}
-
-fun calculateFittedRect(containerW: Float, containerH: Float, imgW: Float, imgH: Float): Rect {
-    if (containerW <= 0f || containerH <= 0f || imgW <= 0f || imgH <= 0f) {
-        return Rect(0f, 0f, containerW, containerH)
-    }
-    val containerAspect = containerW / containerH
-    val imgAspect = imgW / imgH
-    return if (imgAspect > containerAspect) {
-        val fh = containerW / imgAspect
-        val top = (containerH - fh) / 2f
-        Rect(0f, top, containerW, top + fh)
-    } else {
-        val fw = containerH * imgAspect
-        val left = (containerW - fw) / 2f
-        Rect(left, 0f, left + fw, containerH)
-    }
-}
-
-fun clampOffset(offset: Offset, scale: Float, containerW: Float, containerH: Float): Offset {
-    if (scale <= 1.0f) return Offset.Zero
-    val maxOffsetX = (containerW * (scale - 1f)) / 2f
-    val maxOffsetY = (containerH * (scale - 1f)) / 2f
-    return Offset(
-        x = offset.x.coerceIn(-maxOffsetX, maxOffsetX),
-        y = offset.y.coerceIn(-maxOffsetY, maxOffsetY)
-    )
-}
-
 fun buildPhotoDevelopColorMatrix(params: DevelopmentParams): ColorMatrix {
     val evScale = Math.pow(2.0, params.exposureEV.toDouble()).toFloat().coerceIn(0.05f, 20.0f)
     val cFactor = (params.contrast / 100f).coerceIn(-0.95f, 3.0f)
@@ -741,32 +701,31 @@ fun BeforeAfterOverlay(
                             val fitted = calculateFittedRect(totalW, totalH, imgW, imgH)
 
                             // スクリーン座標から写真正規化座標 (0..1) への変換
-                            fun screenToNorm(pos: Offset): Offset {
-                                val cx = totalW / 2f
-                                val cy = totalH / 2f
-                                val lx = (pos.x - cx - panOffset.x) / zoomScale + cx
-                                val ly = (pos.y - cy - panOffset.y) / zoomScale + cy
-                                val nx = if (fitted.width > 0f) ((lx - fitted.left) / fitted.width).coerceIn(0f, 1f) else 0.5f
-                                val ny = if (fitted.height > 0f) ((ly - fitted.top) / fitted.height).coerceIn(0f, 1f) else 0.5f
-                                return Offset(nx, ny)
-                            }
+                            fun screenToNorm(pos: Offset): Offset =
+                                screenToNormalizedPhoto(pos, totalW, totalH, fitted, zoomScale, panOffset)
 
                             val layer = localMaskLayers.getOrNull(selectedMaskIndex) ?: return@awaitEachGesture
-                            var draggingTarget = 0 // 0: None, 1: Center/Start, 2: Radius/End
+                            var draggingTarget = MaskDragTarget.NONE
                             val initialNorm = screenToNorm(firstDown.position)
 
                             when (layer.type) {
                                 MaskType.RADIAL_GRADIENT -> {
-                                    val distCenter = sqrt((initialNorm.x - layer.radialCenterX).pow(2) + (initialNorm.y - layer.radialCenterY).pow(2))
-                                    val distEdge = abs(distCenter - layer.radialRadiusX)
-                                    val tolCenter = 0.14f / zoomScale.coerceAtLeast(1f)
-                                    val tolEdge = 0.12f / zoomScale.coerceAtLeast(1f)
-                                    draggingTarget = if (distCenter < tolCenter) 1 else if (distEdge < tolEdge) 2 else 1
+                                    draggingTarget = hitTestRadialMask(
+                                        norm = initialNorm,
+                                        centerX = layer.radialCenterX,
+                                        centerY = layer.radialCenterY,
+                                        radiusX = layer.radialRadiusX,
+                                        zoomScale = zoomScale
+                                    )
                                 }
                                 MaskType.LINEAR_GRADIENT -> {
-                                    val distStart = sqrt((initialNorm.x - layer.linearStartX).pow(2) + (initialNorm.y - layer.linearStartY).pow(2))
-                                    val distEnd = sqrt((initialNorm.x - layer.linearEndX).pow(2) + (initialNorm.y - layer.linearEndY).pow(2))
-                                    draggingTarget = if (distStart < distEnd) 1 else 2
+                                    draggingTarget = hitTestLinearMask(
+                                        norm = initialNorm,
+                                        startX = layer.linearStartX,
+                                        startY = layer.linearStartY,
+                                        endX = layer.linearEndX,
+                                        endY = layer.linearEndY
+                                    )
                                 }
                                 MaskType.BRUSH -> {
                                     inProgressStrokes.clear()
@@ -821,25 +780,7 @@ fun BeforeAfterOverlay(
                                         when (currentLayer.type) {
                                             MaskType.BRUSH -> {
                                                 val lastPt = inProgressStrokes.lastOrNull()
-                                                if (lastPt == null || abs(lastPt.x - norm.x) > 0.001f || abs(lastPt.y - norm.y) > 0.001f) {
-                                                    if (lastPt != null) {
-                                                        val dist = sqrt((norm.x - lastPt.x).pow(2) + (norm.y - lastPt.y).pow(2))
-                                                        val step = 0.008f / zoomScale.coerceAtLeast(1f)
-                                                        if (dist > step) {
-                                                            val steps = (dist / step).toInt().coerceAtMost(25)
-                                                            for (s in 1 until steps) {
-                                                                val t = s.toFloat() / steps
-                                                                inProgressStrokes.add(
-                                                                    BrushStrokePoint(
-                                                                        x = lastPt.x + (norm.x - lastPt.x) * t,
-                                                                        y = lastPt.y + (norm.y - lastPt.y) * t,
-                                                                        radius = brushRadius,
-                                                                        isEraser = isEraserMode
-                                                                    )
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                                if (lastPt == null) {
                                                     inProgressStrokes.add(
                                                         BrushStrokePoint(
                                                             x = norm.x,
@@ -848,46 +789,60 @@ fun BeforeAfterOverlay(
                                                             isEraser = isEraserMode
                                                         )
                                                     )
+                                                } else if (abs(lastPt.x - norm.x) > 0.001f || abs(lastPt.y - norm.y) > 0.001f) {
+                                                    inProgressStrokes.addAll(
+                                                        interpolateBrushStrokePoints(
+                                                            lastPt = lastPt,
+                                                            newPt = norm,
+                                                            brushRadius = brushRadius,
+                                                            isEraser = isEraserMode,
+                                                            zoomScale = zoomScale
+                                                        )
+                                                    )
                                                 }
                                             }
                                             MaskType.RADIAL_GRADIENT -> {
-                                                val prevNorm = screenToNorm(prevSinglePos)
-                                                val dnx = norm.x - prevNorm.x
-                                                val dny = norm.y - prevNorm.y
-                                                localMaskLayers = localMaskLayers.mapIndexed { idx, l ->
-                                                    if (idx == selectedMaskIndex) {
-                                                        if (draggingTarget == 1) {
-                                                            l.copy(
-                                                                radialCenterX = (l.radialCenterX + dnx).coerceIn(0.02f, 0.98f),
-                                                                radialCenterY = (l.radialCenterY + dny).coerceIn(0.02f, 0.98f)
-                                                            )
-                                                        } else {
-                                                            l.copy(
-                                                                radialRadiusX = (l.radialRadiusX + dnx).coerceIn(0.05f, 0.85f),
-                                                                radialRadiusY = (l.radialRadiusY + dny).coerceIn(0.05f, 0.85f)
-                                                            )
-                                                        }
-                                                    } else l
+                                                if (draggingTarget != MaskDragTarget.NONE) {
+                                                    val prevNorm = screenToNorm(prevSinglePos)
+                                                    val dnx = norm.x - prevNorm.x
+                                                    val dny = norm.y - prevNorm.y
+                                                    localMaskLayers = localMaskLayers.mapIndexed { idx, l ->
+                                                        if (idx == selectedMaskIndex) {
+                                                            if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
+                                                                l.copy(
+                                                                    radialCenterX = (l.radialCenterX + dnx).coerceIn(0.02f, 0.98f),
+                                                                    radialCenterY = (l.radialCenterY + dny).coerceIn(0.02f, 0.98f)
+                                                                )
+                                                            } else {
+                                                                l.copy(
+                                                                    radialRadiusX = (l.radialRadiusX + dnx).coerceIn(0.05f, 0.85f),
+                                                                    radialRadiusY = (l.radialRadiusY + dny).coerceIn(0.05f, 0.85f)
+                                                                )
+                                                            }
+                                                        } else l
+                                                    }
                                                 }
                                             }
                                             MaskType.LINEAR_GRADIENT -> {
-                                                val prevNorm = screenToNorm(prevSinglePos)
-                                                val dnx = norm.x - prevNorm.x
-                                                val dny = norm.y - prevNorm.y
-                                                localMaskLayers = localMaskLayers.mapIndexed { idx, l ->
-                                                    if (idx == selectedMaskIndex) {
-                                                        if (draggingTarget == 1) {
-                                                            l.copy(
-                                                                linearStartX = (l.linearStartX + dnx).coerceIn(0.02f, 0.98f),
-                                                                linearStartY = (l.linearStartY + dny).coerceIn(0.02f, 0.98f)
-                                                            )
-                                                        } else {
-                                                            l.copy(
-                                                                linearEndX = (l.linearEndX + dnx).coerceIn(0.02f, 0.98f),
-                                                                linearEndY = (l.linearEndY + dny).coerceIn(0.02f, 0.98f)
-                                                            )
-                                                        }
-                                                    } else l
+                                                if (draggingTarget != MaskDragTarget.NONE) {
+                                                    val prevNorm = screenToNorm(prevSinglePos)
+                                                    val dnx = norm.x - prevNorm.x
+                                                    val dny = norm.y - prevNorm.y
+                                                    localMaskLayers = localMaskLayers.mapIndexed { idx, l ->
+                                                        if (idx == selectedMaskIndex) {
+                                                            if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
+                                                                l.copy(
+                                                                    linearStartX = (l.linearStartX + dnx).coerceIn(0.02f, 0.98f),
+                                                                    linearStartY = (l.linearStartY + dny).coerceIn(0.02f, 0.98f)
+                                                                )
+                                                            } else {
+                                                                l.copy(
+                                                                    linearEndX = (l.linearEndX + dnx).coerceIn(0.02f, 0.98f),
+                                                                    linearEndY = (l.linearEndY + dny).coerceIn(0.02f, 0.98f)
+                                                                )
+                                                            }
+                                                        } else l
+                                                    }
                                                 }
                                             }
                                             else -> {}
@@ -1248,49 +1203,6 @@ private fun CompareTabButton(text: String, active: Boolean, onClick: () -> Unit)
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp,
             color = if (active) Color.Black else colors.textPrimary
-        )
-    }
-}
-
-private class FractionalRectShape(
-    val leftFraction: Float = 0f,
-    val topFraction: Float = 0f,
-    val rightFraction: Float = 1f,
-    val bottomFraction: Float = 1f
-) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        return Outline.Rectangle(
-            Rect(
-                left = size.width * leftFraction,
-                top = size.height * topFraction,
-                right = size.width * rightFraction,
-                bottom = size.height * bottomFraction
-            )
-        )
-    }
-}
-
-private class CropNormalizedShape(
-    val cropX: Float,
-    val cropY: Float,
-    val cropW: Float,
-    val cropH: Float,
-    val imgW: Float,
-    val imgH: Float
-) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val fitted = calculateFittedRect(size.width, size.height, imgW, imgH)
-        val left = fitted.left + cropX * fitted.width
-        val top = fitted.top + cropY * fitted.height
-        val right = left + cropW * fitted.width
-        val bottom = top + cropH * fitted.height
-        return Outline.Rectangle(
-            Rect(
-                left = left.coerceIn(0f, size.width),
-                top = top.coerceIn(0f, size.height),
-                right = right.coerceIn(0f, size.width),
-                bottom = bottom.coerceIn(0f, size.height)
-            )
         )
     }
 }
