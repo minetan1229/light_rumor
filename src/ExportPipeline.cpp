@@ -491,18 +491,18 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
         const auto& st = params.splitToning;
         bool hasSplitToning = (st.highlightsSat > 1e-3f || st.shadowsSat > 1e-3f);
         if (hasSplitToning) {
-            float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
+            float stLum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
 
             // balance: -100(シャドウ寄り) to +100(ハイライト寄り), 0 = 輝度0.5で等分
             float pivot = 0.5f + st.balance * 0.005f;
             pivot = std::clamp(pivot, 0.1f, 0.9f);
 
             // ハイライト重み: 輝度が pivot を超えるほど 1.0 に近づく (smoothstep)
-            float hlWeight = std::clamp((lum - pivot) / std::max(0.1f, 1.0f - pivot), 0.0f, 1.0f);
+            float hlWeight = std::clamp((stLum - pivot) / std::max(0.1f, 1.0f - pivot), 0.0f, 1.0f);
             hlWeight = hlWeight * hlWeight * (3.0f - 2.0f * hlWeight); // smoothstep
 
             // シャドウ重み: 輝度が pivot を下回るほど 1.0 に近づく
-            float shWeight = std::clamp((pivot - lum) / std::max(0.1f, pivot), 0.0f, 1.0f);
+            float shWeight = std::clamp((pivot - stLum) / std::max(0.1f, pivot), 0.0f, 1.0f);
             shWeight = shWeight * shWeight * (3.0f - 2.0f * shWeight); // smoothstep
 
             // ハイライト色かぶり: HSL で色相・彩度を設定した目標色を blend
@@ -511,7 +511,7 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
                 float hSat = st.highlightsSat * 0.01f; // 0〜1.0
                 float blendStrength = hlWeight * hSat * 0.5f; // 最大 50% ブレンド
                 float hlR, hlG, hlB;
-                hslToRgb(hHue, hSat, lum, hlR, hlG, hlB);
+                hslToRgb(hHue, hSat, stLum, hlR, hlG, hlB);
                 p.r = p.r * (1.0f - blendStrength) + hlR * blendStrength;
                 p.g = p.g * (1.0f - blendStrength) + hlG * blendStrength;
                 p.b = p.b * (1.0f - blendStrength) + hlB * blendStrength;
@@ -523,7 +523,7 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
                 float sSat = st.shadowsSat * 0.01f;
                 float blendStrength = shWeight * sSat * 0.5f;
                 float shR, shG, shB;
-                hslToRgb(sHue, sSat, lum, shR, shG, shB);
+                hslToRgb(sHue, sSat, stLum, shR, shG, shB);
                 p.r = p.r * (1.0f - blendStrength) + shR * blendStrength;
                 p.g = p.g * (1.0f - blendStrength) + shG * blendStrength;
                 p.b = p.b * (1.0f - blendStrength) + shB * blendStrength;
