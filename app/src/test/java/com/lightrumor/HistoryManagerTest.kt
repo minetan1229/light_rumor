@@ -54,4 +54,42 @@ class HistoryManagerTest {
         assertEquals(1, current!!.masks.size)
         assertEquals("Initial Subject Mask", current.masks[0].name)
     }
+
+    @Test
+    fun testRevisionIncrementsOnEveryAction() {
+        val historyManager = HistoryManager(DevelopmentParams())
+        val rev0 = historyManager.revision
+
+        historyManager.recordState("Action 1", DevelopmentParams(exposureEV = 0.5f))
+        val rev1 = historyManager.revision
+        assertTrue("Revision must increment on recordState", rev1 > rev0)
+
+        historyManager.undo()
+        val rev2 = historyManager.revision
+        assertTrue("Revision must increment on undo", rev2 > rev1)
+
+        historyManager.redo()
+        val rev3 = historyManager.revision
+        assertTrue("Revision must increment on redo", rev3 > rev2)
+    }
+
+    @Test
+    fun testCurrentNodeProtectedDuringEviction() {
+        val historyManager = HistoryManager(DevelopmentParams())
+
+        // Record 110 states to exceed MAX_TOTAL_NODES (100)
+        var lastNodeId = ""
+        for (i in 1..110) {
+            val node = historyManager.recordState("Step $i", DevelopmentParams(exposureEV = i * 0.01f))
+            lastNodeId = node.id
+        }
+
+        // Total nodes must be capped around MAX_TOTAL_NODES (100)
+        assertTrue("Total nodes should be <= 100", historyManager.getTotalNodeCount() <= 100)
+
+        // Current node must be intact
+        val current = historyManager.getCurrentNode()
+        assertNotNull(current)
+        assertEquals(lastNodeId, current!!.id)
+    }
 }
