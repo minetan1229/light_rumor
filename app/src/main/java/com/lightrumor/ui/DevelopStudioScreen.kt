@@ -163,182 +163,26 @@ fun DevelopStudioScreen(
                 // -------------------------------------------------------------
                 // 1. TOP STATUS & EXIF BAR (Header HUD)
                 // -------------------------------------------------------------
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .background(colors.surface)
-                        .border(1.dp, colors.borderStrong)
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Back Button & Photo Metadata HUD
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f, fill = false)
-                    ) {
-                        // Minimalist Vector Chevron Back Button
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clickable {
-                                    photoItem.maskLayers = maskLayers
-                                    onBack(devParams, maskLayers)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            androidx.compose.foundation.Canvas(modifier = Modifier.size(10.dp, 14.dp)) {
-                                val path = androidx.compose.ui.graphics.Path().apply {
-                                    moveTo(size.width, 0f)
-                                    lineTo(0f, size.height / 2f)
-                                    lineTo(size.width, size.height)
-                                }
-                                drawPath(
-                                    path = path,
-                                    color = colors.accentAmber,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                        width = 2.dp.toPx(),
-                                        cap = androidx.compose.ui.graphics.StrokeCap.Square,
-                                        join = androidx.compose.ui.graphics.StrokeJoin.Miter
-                                    )
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "選別",
-                                style = LightRumorTheme.typography.Button,
-                                color = colors.accentAmber
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .height(20.dp)
-                                .width(1.dp)
-                                .background(colors.borderSubtle)
-                        )
-
-                        // 2-Line Filename & EXIF Readout
-                        val meta = photoItem.metadata
-                        val exifParts = listOfNotNull(
-                            meta.fNumber.takeIf { it.isNotBlank() },
-                            meta.exposureTime.takeIf { it.isNotBlank() },
-                            meta.isoSpeed.takeIf { it.isNotBlank() },
-                            meta.focalLength.takeIf { it.isNotBlank() }
-                        )
-
-                        Column(verticalArrangement = Arrangement.Center) {
-                            Text(
-                                text = photoItem.fileName,
-                                style = LightRumorTheme.typography.Header,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                            if (exifParts.isNotEmpty()) {
-                                Text(
-                                    text = exifParts.joinToString("  "),
-                                    style = LightRumorTheme.typography.MicroIndex,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-                    }
-
-                    // Studio Mode Selector Chips & Theme Toggle
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        // Studio Mode Selector Chips
-                        StudioMode.entries.forEach { mode ->
-                            val isSel = (studioMode == mode)
-                            val modeLabel = when (mode) {
-                                StudioMode.Develop -> "現像"
-                                StudioMode.Masks -> if (maskLayers.isNotEmpty()) "マスク(${maskLayers.size})" else "マスク"
-                                StudioMode.Presets -> "プリセット"
-                                StudioMode.Reel -> "履歴"
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .background(if (isSel) colors.accentAmber.copy(alpha = 0.15f) else colors.surfaceElevated, LightRumorShapes.Panel)
-                                    .border(1.dp, if (isSel) colors.accentAmber else colors.borderSubtle, LightRumorShapes.Panel)
-                                    .clickable {
-                                        hapticManager.performDialTick()
-                                        studioMode = mode
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = modeLabel,
-                                    style = LightRumorTheme.typography.Button,
-                                    color = if (isSel) colors.accentAmber else colors.textSecondary
-                                )
-                            }
-                        }
-
-                        // Waveform Monitor Toggle Chip
+                DevelopTopBar(
+                    fileName = photoItem.fileName,
+                    metadata = photoItem.metadata,
+                    studioMode = studioMode,
+                    maskLayersCount = maskLayers.size,
+                    isWaveActive = (waveformSize != WaveformSize.MINIMIZED),
+                    isDarkTheme = isDarkTheme,
+                    onBack = {
+                        photoItem.maskLayers = maskLayers
+                        onBack(devParams, maskLayers)
+                    },
+                    onModeSelect = { studioMode = it },
+                    onToggleWaveform = {
                         val isWaveActive = (waveformSize != WaveformSize.MINIMIZED)
-                        Box(
-                            modifier = Modifier
-                                .background(if (isWaveActive) colors.accentAmber.copy(alpha = 0.15f) else colors.surfaceElevated, LightRumorShapes.Panel)
-                                .border(1.dp, if (isWaveActive) colors.accentAmber else colors.borderSubtle, LightRumorShapes.Panel)
-                                .clickable {
-                                    hapticManager.performDialTick()
-                                    waveformSize = if (isWaveActive) WaveformSize.MINIMIZED else WaveformSize.NORMAL
-                                }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "波形",
-                                style = LightRumorTheme.typography.Badge,
-                                color = if (isWaveActive) colors.accentAmber else colors.textSecondary
-                            )
-                        }
-
-                        // Export Button Chip
-                        Box(
-                            modifier = Modifier
-                                .background(colors.accentAmber.copy(alpha = 0.2f), LightRumorShapes.Panel)
-                                .border(1.dp, colors.accentAmber, LightRumorShapes.Panel)
-                                .clickable {
-                                    hapticManager.performDialTick()
-                                    showExportDialog = true
-                                }
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "書出",
-                                style = LightRumorTheme.typography.Badge,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.accentAmber
-                            )
-                        }
-
-                        // Compact Theme Toggle Icon
-                        Box(
-                            modifier = Modifier
-                                .background(colors.surfaceElevated, LightRumorShapes.Panel)
-                                .border(1.dp, colors.borderSubtle, LightRumorShapes.Panel)
-                                .clickable {
-                                    hapticManager.performDialTick()
-                                    isDarkTheme = !isDarkTheme
-                                }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (isDarkTheme) "DARK" else "LIGHT",
-                                style = LightRumorTheme.typography.Badge,
-                                color = colors.accentAmber
-                            )
-                        }
-                    }
-                }
+                        waveformSize = if (isWaveActive) WaveformSize.MINIMIZED else WaveformSize.NORMAL
+                    },
+                    onExportClick = { showExportDialog = true },
+                    onToggleTheme = { isDarkTheme = !isDarkTheme },
+                    hapticManager = hapticManager
+                )
 
                 // -------------------------------------------------------------
                 // 2. UPPER 60% PREVIEW & INSTRUMENT AREA (60% height)
@@ -530,44 +374,9 @@ fun DevelopStudioScreen(
             // -----------------------------------------------------------------
             // 6. XMP PROCESSING HUD OVERLAY
             // -----------------------------------------------------------------
-            if (isXmpProcessing) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .clickable(enabled = false) {},
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .background(colors.surfaceElevated, LightRumorShapes.Panel)
-                            .border(1.dp, colors.accentAmber, LightRumorShapes.Panel)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            color = colors.accentAmber,
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(
-                            text = "XMP処理中...",
-                            style = LightRumorTheme.typography.Body,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
-            }
+            XmpProgressOverlay(isProcessing = isXmpProcessing)
         }
     }
-}
-
-enum class StudioMode {
-    Develop,
-    Masks,
-    Presets,
-    Reel
 }
 
 private data class DialConfig(
