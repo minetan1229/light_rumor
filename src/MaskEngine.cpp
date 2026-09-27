@@ -362,7 +362,11 @@ void MaskEngine::evaluateSingleMask(const MaskLayer& layer,
     bool hasPixels = (inPixels.size() >= total);
 
     if (layer.type == MaskType::SobelEdge) {
-        if (!hasPixels) return;
+        if (!hasPixels) {
+            // ピクセルデータがない場合はマスクを全ゼロ（透明）で初期化して返す
+            std::fill(outMask.begin(), outMask.end(), 0.0f);
+            return;
+        }
         computeSobelEdgeMask(inPixels, width, height, layer.edgeThreshold, layer.edgeFeather, layer.inverted, outMask);
         if (layer.opacity < 1.0f) {
             for (size_t i = 0; i < total; ++i) {
@@ -545,13 +549,36 @@ void MaskEngine::applyLocalAdjustments(std::vector<FloatRGBA>& pixels,
             p.b = lum + (p.b - lum) * satScale;
         }
 
-        // 7. Clarity / Dehaze
+        // 7. Clarity
         if (std::abs(adj.clarity) > 1e-4f) {
             float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
             float midGain = 1.0f + (adj.clarity * 0.003f * w) * (1.0f - std::abs(lum - 0.5f) * 2.0f);
             p.r *= midGain;
             p.g *= midGain;
             p.b *= midGain;
+        }
+
+        // 8. Dehaze (ローカルマスク内のみ大気散乱補正を適用)
+        if (std::abs(adj.dehaze) > 1e-4f) {
+            float atmos = 0.95f;
+            float dehazeFactor = adj.dehaze * 0.01f * w;  // マスク重みで変調
+            if (adj.dehaze > 0.0f) {
+                // 霞除去: ダークチャンネルを用いた透過率推定で輝度を回復
+                float darkCh = std::min({p.r, p.g, p.b});
+                float t = std::clamp(1.0f - 0.75f * darkCh, 0.15f, 1.0f);
+                float dehazedR = (p.r - atmos) / std::lerp(1.0f, t, dehazeFactor * 0.6f) + atmos;
+                float dehazedG = (p.g - atmos) / std::lerp(1.0f, t, dehazeFactor * 0.6f) + atmos;
+                float dehazedB = (p.b - atmos) / std::lerp(1.0f, t, dehazeFactor * 0.6f) + atmos;
+                p.r = std::max(0.0f, p.r * (1.0f - dehazeFactor) + dehazedR * dehazeFactor);
+                p.g = std::max(0.0f, p.g * (1.0f - dehazeFactor) + dehazedG * dehazeFactor);
+                p.b = std::max(0.0f, p.b * (1.0f - dehazeFactor) + dehazedB * dehazeFactor);
+            } else {
+                // 霞追加: 大気散乱をシミュレート
+                float hazeFactor = (-adj.dehaze) * 0.01f * w;
+                p.r = p.r * (1.0f - hazeFactor * 0.5f) + atmos * (hazeFactor * 0.5f);
+                p.g = p.g * (1.0f - hazeFactor * 0.5f) + atmos * (hazeFactor * 0.5f);
+                p.b = p.b * (1.0f - hazeFactor * 0.5f) + atmos * (hazeFactor * 0.5f);
+            }
         }
     }
 }

@@ -1078,11 +1078,15 @@ bool ImageWriter::writeLinearDNG(const std::string& filePath,
     addBytes4(ifd0, 0xC613, 1, 1, 0, 0); // DNGBackwardVersion 1.1.0.0
     addString(ifd0, 0xC614, metadata ? metadata->model : "LightRumor DNG");
     addShort(ifd0, 0xC65A, 21); // CalibrationIlluminant1: D65
-    // ColorMatrix1: 3x3 sRGB to XYZ identity mapping for linear representation
+    // ColorMatrix1: sRGB linear → CIE XYZ D65 標準変換マトリクス (IEC 61966-2-1:1999)
+    // [0.4124564, 0.3575761, 0.1804375]
+    // [0.2126729, 0.7151522, 0.0721750]
+    // [0.0193339, 0.1191920, 0.9503041]
+    // 10,000 分母の有理数形式 (TIFF SRATIONAL: numerator / 10000)
     std::vector<std::pair<int32_t, int32_t>> colorMatrix1 = {
-        {10000, 10000}, {0, 10000}, {0, 10000},
-        {0, 10000}, {10000, 10000}, {0, 10000},
-        {0, 10000}, {0, 10000}, {10000, 10000}
+        {4125, 10000}, {3576, 10000}, {1804, 10000},
+        {2127, 10000}, {7152, 10000}, { 722, 10000},
+        { 193, 10000}, {1192, 10000}, {9503, 10000}
     };
     addSRationals(ifd0, 0xC621, colorMatrix1);
 

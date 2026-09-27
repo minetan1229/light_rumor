@@ -117,14 +117,15 @@ void DenoiseEngine::applyLuminanceNR(const FloatRGBA* src, FloatRGBA* dst,
 void DenoiseEngine::applyChromaNR(const FloatRGBA* src, FloatRGBA* dst,
                                   int32_t width, int32_t height,
                                   float strength, float detail, float smoothness) {
-    (void)detail;
     if (strength <= 0.0f) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * static_cast<size_t>(width) * height);
         return;
     }
 
+    // detail: 0=全面均等平滑化, 100=輝度エッジを保護して平坦部のみ強く平滑化
     float normStrength = strength * 0.01f;
-    float normSmooth = smoothness * 0.01f;
+    float normDetail   = detail    * 0.01f;   // 0.0 to 1.0 – edge-preservation coefficient
+    float normSmooth   = smoothness * 0.01f;
     float radius = 1.0f + normSmooth * 2.0f;
     float invRadius2 = 1.0f / (2.0f * radius * radius);
 
@@ -190,8 +191,15 @@ void DenoiseEngine::applyChromaNR(const FloatRGBA* src, FloatRGBA* dst,
                 float filteredCr = (weightSum > 0.0f) ? (sumR / weightSum) : tempCr[idx];
                 float filteredCb = (weightSum > 0.0f) ? (sumB / weightSum) : tempCb[idx];
 
-                outCr[idx] = tempCr[idx] * (1.0f - normStrength) + filteredCr * normStrength;
-                outCb[idx] = tempCb[idx] * (1.0f - normStrength) + filteredCb * normStrength;
+                // detail: 輝度コントラストが高いピクセル（エッジ付近）ほどNR量を減らす
+                // localContrast = |現在chroma - 近隣平均chroma| を輝度エッジの代理として使用
+                float chromaDiff = std::abs(tempCr[idx] - filteredCr) + std::abs(tempCb[idx] - filteredCb);
+                // detail=1.0のとき: edgeProtect がコントラストに比例して NR を抑制(0〜1.0)
+                float edgeProtect = normDetail * std::clamp(chromaDiff / std::max(0.01f, normStrength * 0.5f), 0.0f, 1.0f);
+                float effectiveStrength = normStrength * (1.0f - edgeProtect * 0.6f);
+
+                outCr[idx] = tempCr[idx] * (1.0f - effectiveStrength) + filteredCr * effectiveStrength;
+                outCb[idx] = tempCb[idx] * (1.0f - effectiveStrength) + filteredCb * effectiveStrength;
             }
         }
         tempCr = outCr;
@@ -223,16 +231,23 @@ void DenoiseEngine::applySharpening(const FloatRGBA* src, FloatRGBA* dst,
                                     int32_t width, int32_t height,
                                     float amount, float radius, float detail,
                                     float masking, bool previewMask) {
-    (void)radius;
-    (void)detail;
     if (amount <= 0.0f && !previewMask) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * static_cast<size_t>(width) * height);
         return;
     }
 
-    float normAmount = amount * 0.01f;
+    float normAmount  = amount  * 0.01f;
     float normMasking = masking * 0.01f;
     float maskThreshold = normMasking * 0.12f;
+
+    // radius: 0.5〜3.0 – USM カーネル半径スケール。radius=1.0 が基準(1pxラプラシアン)。
+    // radius が大きいほど粗い構造をシャープン（広い Laplacian を使う）。
+    float radiusScale = std::clamp(radius, 0.5f, 3.0f);
+
+    // detail: 0〜100 – シャープネスを開始する最低エッジ強度。
+    // detail=0 → ごく僅かなエッジにも反応。detail=100 → 明確な輪郭のみ。
+    // masking とは独立して働く下限閾値として実装。
+    float detailThreshold = (detail * 0.01f) * 0.06f; // 0〜0.06 の絶対輝度差
 
     std::vector<float> luma(static_cast<size_t>(width) * height);
     #pragma omp parallel for schedule(static)
@@ -242,27 +257,35 @@ void DenoiseEngine::applySharpening(const FloatRGBA* src, FloatRGBA* dst,
 
     #pragma omp parallel for schedule(static)
     for (int32_t y = 0; y < height; ++y) {
-        int32_t yPrev = std::clamp(y - 1, 0, height - 1);
-        int32_t yNext = std::clamp(y + 1, 0, height - 1);
-        const float* rowPrev = &luma[yPrev * width];
+        // radius スケールを使った広い近傍サンプリング（半径1または2に丸める）
+        int32_t r1 = std::clamp(static_cast<int32_t>(std::round(radiusScale)), 1, std::min(width / 2, height / 2));
+        int32_t yPrev1 = std::clamp(y - r1, 0, height - 1);
+        int32_t yNext1 = std::clamp(y + r1, 0, height - 1);
+        const float* rowPrev = &luma[yPrev1 * width];
         const float* rowCurr = &luma[y * width];
-        const float* rowNext = &luma[yNext * width];
+        const float* rowNext = &luma[yNext1 * width];
 
         for (int32_t x = 0; x < width; ++x) {
-            int32_t xPrev = std::clamp(x - 1, 0, width - 1);
-            int32_t xNext = std::clamp(x + 1, 0, width - 1);
+            int32_t xPrev1 = std::clamp(x - r1, 0, width - 1);
+            int32_t xNext1 = std::clamp(x + r1, 0, width - 1);
 
             int32_t idx = y * width + x;
             float cL = rowCurr[x];
-            float lL = rowCurr[xPrev];
-            float rL = rowCurr[xNext];
+            float lL = rowCurr[xPrev1];
+            float rL = rowCurr[xNext1];
             float tL = rowPrev[x];
             float bL = rowNext[x];
 
             // Gradient magnitude for edge masking
             float gradMag = std::abs(rL - lL) + std::abs(bL - tL);
 
-            // Compute edge weight: 0.0 for flat areas (sky/skin), up to 1.0 for real edges
+            // detail: 最低エッジ強度以下は全くシャープンしない
+            if (gradMag < detailThreshold && !previewMask) {
+                dst[idx] = src[idx];
+                continue;
+            }
+
+            // Compute edge weight from masking threshold: 0.0 for flat, up to 1.0 for real edges
             float edgeWeight = 1.0f;
             if (maskThreshold > 1e-5f) {
                 edgeWeight = std::clamp((gradMag - maskThreshold) / std::max(maskThreshold * 0.5f, 0.005f), 0.0f, 1.0f);
@@ -274,9 +297,11 @@ void DenoiseEngine::applySharpening(const FloatRGBA* src, FloatRGBA* dst,
                 continue;
             }
 
-            // Unsharp mask Laplacian
+            // Unsharp mask Laplacian – radius スケールに応じて強度補正
             float laplacian = (lL + rL + tL + bL) * 0.25f - cL;
-            float sharpBoost = -laplacian * normAmount * 1.5f * edgeWeight;
+            // 広い半径では同じ amount でも効果が強くなるので半径逆数で正規化
+            float radiusNorm = 1.0f / std::max(1.0f, radiusScale);
+            float sharpBoost = -laplacian * normAmount * 1.5f * edgeWeight * radiusNorm;
 
             float newLum = std::max(0.0f, cL + sharpBoost);
             float ratio = (cL > 1e-5f) ? (newLum / cL) : 1.0f;

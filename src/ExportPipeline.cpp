@@ -250,7 +250,8 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
                                        int32_t tileOriginX,
                                        int32_t tileOriginY,
                                        int32_t fullWidth,
-                                       int32_t fullHeight) {
+                                       int32_t fullHeight,
+                                       const LensProfile* lensProfile) {
     if (validW <= 0 || validH <= 0 || paddedW <= 0 || paddedH <= 0 ||
         inPaddedTile.size() < static_cast<size_t>(paddedW) * paddedH) {
         outValidTile.clear();
@@ -484,6 +485,50 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
             p.g = applyLUT(p.g);
             p.b = applyLUT(p.b);
         }
+
+        // 12. Split Toning（明暗別色補正）
+        // ハイライト（明部）とシャドウ（暗部）に別々の色相・彩度を乗せる
+        const auto& st = params.splitToning;
+        bool hasSplitToning = (st.highlightsSat > 1e-3f || st.shadowsSat > 1e-3f);
+        if (hasSplitToning) {
+            float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
+
+            // balance: -100(シャドウ寄り) to +100(ハイライト寄り), 0 = 輝度0.5で等分
+            float pivot = 0.5f + st.balance * 0.005f;
+            pivot = std::clamp(pivot, 0.1f, 0.9f);
+
+            // ハイライト重み: 輝度が pivot を超えるほど 1.0 に近づく (smoothstep)
+            float hlWeight = std::clamp((lum - pivot) / std::max(0.1f, 1.0f - pivot), 0.0f, 1.0f);
+            hlWeight = hlWeight * hlWeight * (3.0f - 2.0f * hlWeight); // smoothstep
+
+            // シャドウ重み: 輝度が pivot を下回るほど 1.0 に近づく
+            float shWeight = std::clamp((pivot - lum) / std::max(0.1f, pivot), 0.0f, 1.0f);
+            shWeight = shWeight * shWeight * (3.0f - 2.0f * shWeight); // smoothstep
+
+            // ハイライト色かぶり: HSL で色相・彩度を設定した目標色を blend
+            if (st.highlightsSat > 1e-3f) {
+                float hHue = st.highlightsHue;
+                float hSat = st.highlightsSat * 0.01f; // 0〜1.0
+                float blendStrength = hlWeight * hSat * 0.5f; // 最大 50% ブレンド
+                float hlR, hlG, hlB;
+                hslToRgb(hHue, hSat, lum, hlR, hlG, hlB);
+                p.r = p.r * (1.0f - blendStrength) + hlR * blendStrength;
+                p.g = p.g * (1.0f - blendStrength) + hlG * blendStrength;
+                p.b = p.b * (1.0f - blendStrength) + hlB * blendStrength;
+            }
+
+            // シャドウ色かぶり
+            if (st.shadowsSat > 1e-3f) {
+                float sHue = st.shadowsHue;
+                float sSat = st.shadowsSat * 0.01f;
+                float blendStrength = shWeight * sSat * 0.5f;
+                float shR, shG, shB;
+                hslToRgb(sHue, sSat, lum, shR, shG, shB);
+                p.r = p.r * (1.0f - blendStrength) + shR * blendStrength;
+                p.g = p.g * (1.0f - blendStrength) + shG * blendStrength;
+                p.b = p.b * (1.0f - blendStrength) + shB * blendStrength;
+            }
+        }
     }
 
     // 11.5. Clarity & Texture (Midtone Local Contrast & High-Frequency Texture)
@@ -552,6 +597,36 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
     }
     if (!params.maskLayers.empty()) {
         MaskEngine::processMaskLayers(workTile, paddedW, paddedH, params.maskLayers, {}, tileOriginX, tileOriginY, fullWidth, fullHeight);
+    }
+
+    // 13. Lens Defringe & Lens Profile Corrections (Distortion, TCA, Vignetting)
+    if (params.lensCorrection.defringePurple > 0.0f || params.lensCorrection.defringeGreen > 0.0f) {
+        LensfunIntegration::applyDefringe(workTile.data(), workTile.data(), paddedW, paddedH,
+                                          params.lensCorrection.defringePurple,
+                                          params.lensCorrection.defringeGreen);
+    }
+    if (params.lensCorrection.enableProfileCorrection) {
+        LensProfile activeProfile;
+        if (lensProfile) {
+            activeProfile = *lensProfile;
+        }
+        if (params.lensCorrection.vignettingCorrection > 0.0f) {
+            LensfunIntegration::applyVignettingCorrection(workTile.data(), workTile.data(),
+                                                          paddedW, paddedH, activeProfile,
+                                                          params.lensCorrection.vignettingCorrection,
+                                                          fullWidth, fullHeight,
+                                                          tileOriginX, tileOriginY);
+        }
+        if (params.lensCorrection.distortionCorrection > 0.0f || params.lensCorrection.chromaticAberration > 0.0f) {
+            std::vector<FloatRGBA> correctedTile(workTile.size());
+            LensfunIntegration::applyDistortionAndTCA(workTile.data(), correctedTile.data(),
+                                                      paddedW, paddedH, activeProfile,
+                                                      params.lensCorrection.distortionCorrection,
+                                                      params.lensCorrection.chromaticAberration,
+                                                      fullWidth, fullHeight,
+                                                      tileOriginX, tileOriginY);
+            workTile = std::move(correctedTile);
+        }
     }
 
     // Pass 2: Spatial Noise Reduction & Sharpening via DenoiseEngine
@@ -680,6 +755,15 @@ bool ExportPipeline::processImage(RawDecoder& decoder,
         finalRgb8.resize(static_cast<size_t>(imgW) * imgH * 3);
     }
 
+    // Resolve lens profile if enabled
+    LensProfile resolvedLensProfile;
+    bool hasLensProfile = false;
+    if (params.lensCorrection.enableProfileCorrection) {
+        LensfunIntegration lensfun;
+        lensfun.init();
+        hasLensProfile = lensfun.findProfile(decoder.getMetadata(), resolvedLensProfile);
+    }
+
     std::vector<FloatRGBA> inPaddedTile;
     std::vector<FloatRGBA> outValidTile;
     std::vector<uint8_t> tileRgb8;
@@ -704,7 +788,7 @@ bool ExportPipeline::processImage(RawDecoder& decoder,
             // Execute tile pipeline (OOM-free 32-bit linear processing)
             int32_t padLeft = tileX - paddedRect.x;
             int32_t padTop = tileY - paddedRect.y;
-            processTileLinear(inPaddedTile, paddedRect.width, paddedRect.height, validW, validH, padding, params, outValidTile, padLeft, padTop, paddedRect.x, paddedRect.y, imgW, imgH);
+            processTileLinear(inPaddedTile, paddedRect.width, paddedRect.height, validW, validH, padding, params, outValidTile, padLeft, padTop, paddedRect.x, paddedRect.y, imgW, imgH, hasLensProfile ? &resolvedLensProfile : nullptr);
 
             // Quantize with TPDF dithering and color space OETF
             // For Linear DNG, bypass OETF gamma to preserve true linear radiance.
