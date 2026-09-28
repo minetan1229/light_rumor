@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +46,7 @@ fun PrecisionDial(
     val colors = LightRumorTheme.colors
     var accumulatedAngle by remember { mutableFloatStateOf(0f) }
     var lastAngle by remember { mutableFloatStateOf(0f) }
+    var hasValidAngle by remember { mutableStateOf(false) }
     var fractionalAngle by remember { mutableFloatStateOf(0f) }
 
     val currentValue by rememberUpdatedState(value)
@@ -65,7 +67,9 @@ fun PrecisionDial(
     ) {
         Column(
             modifier = Modifier
-                .clickable(enabled = false) {} // block clicks from dismissing
+                .pointerInput(Unit) {
+                    detectTapGestures { /* consume tap event without action to prevent dismissing */ }
+                }
                 .background(colors.surfaceElevated, LightRumorShapes.Panel)
                 .border(1.dp, colors.borderStrong, LightRumorShapes.Panel)
                 .padding(20.dp),
@@ -107,6 +111,9 @@ fun PrecisionDial(
                                 val dy = offset.y - center.y
                                 if (dx * dx + dy * dy >= 400f) {
                                     lastAngle = atan2(dy, dx)
+                                    hasValidAngle = true
+                                } else {
+                                    hasValidAngle = false
                                 }
                                 fractionalAngle = 0f
                             },
@@ -117,13 +124,20 @@ fun PrecisionDial(
                                 val dy = change.position.y - center.y
                                 if (dx * dx + dy * dy >= 400f) {
                                     val currentAngle = atan2(dy, dx)
-                                    var deltaAngle = currentAngle - lastAngle
-                                    if (deltaAngle > PI) deltaAngle -= (2 * PI).toFloat()
-                                    if (deltaAngle < -PI) deltaAngle += (2 * PI).toFloat()
-                                    lastAngle = currentAngle
+                                    if (!hasValidAngle) {
+                                        lastAngle = currentAngle
+                                        hasValidAngle = true
+                                    } else {
+                                        var deltaAngle = currentAngle - lastAngle
+                                        if (deltaAngle > PI) deltaAngle -= (2 * PI).toFloat()
+                                        if (deltaAngle < -PI) deltaAngle += (2 * PI).toFloat()
+                                        lastAngle = currentAngle
 
-                                    accumulatedAngle += deltaAngle
-                                    fractionalAngle += deltaAngle
+                                        accumulatedAngle += deltaAngle
+                                        fractionalAngle += deltaAngle
+                                    }
+                                } else {
+                                    hasValidAngle = false
                                 }
 
                                 val radPerStep = 0.035f
