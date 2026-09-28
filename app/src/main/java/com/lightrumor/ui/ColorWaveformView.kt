@@ -6,12 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -131,6 +133,9 @@ fun ColorWaveformView(
         modifier = modifier
             .background(colors.surface.copy(alpha = 0.92f), RoundedCornerShape(4.dp))
             .border(1.dp, colors.borderStrong, RoundedCornerShape(4.dp))
+            .pointerInput(Unit) {
+                detectTapGestures { /* consume tap event to prevent passing through to photo viewport */ }
+            }
             .padding(6.dp)
     ) {
         Column {
