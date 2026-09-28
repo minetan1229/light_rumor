@@ -56,8 +56,9 @@ fun ExportDialog(
         }
     }
     var watermarkText by remember(defaultWatermarkText) { mutableStateOf(defaultWatermarkText) }
+    var isExporting by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!isExporting) onDismiss() }) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -293,12 +294,18 @@ fun ExportDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isExporting
+                    ) {
                         Text(text = "キャンセル", color = colors.textSecondary)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
+                        enabled = !isExporting,
                         onClick = {
+                            if (isExporting) return@Button
+                            isExporting = true
                             val config = ExportConfig(
                                 format = selectedFormat,
                                 jpegQuality = jpegQuality.toInt(),
@@ -313,10 +320,15 @@ fun ExportDialog(
                                 outputColorSpace = selectedColorSpace
                             }
                             onStartExport(config, finalParams)
+                            onDismiss()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accentAmber)
                     ) {
-                        Text(text = "書き出し開始", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isExporting) "処理中..." else "書き出し開始",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
