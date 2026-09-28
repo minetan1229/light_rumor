@@ -475,10 +475,11 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
         // 11. Tone Curve 1D LUT (if present)
         if (params.toneCurveLUT.size() == 256) {
             auto applyLUT = [&](float val) {
+                if (!std::isfinite(val)) return 0.0f;
                 float norm = std::clamp(val, 0.0f, 1.0f) * 255.0f;
-                int idx0 = static_cast<int>(norm);
+                int idx0 = std::clamp(static_cast<int>(norm), 0, 255);
                 int idx1 = std::min(idx0 + 1, 255);
-                float frac = norm - idx0;
+                float frac = norm - static_cast<float>(idx0);
                 return params.toneCurveLUT[idx0] * (1.0f - frac) + params.toneCurveLUT[idx1] * frac;
             };
             p.r = applyLUT(p.r);

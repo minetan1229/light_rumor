@@ -381,7 +381,10 @@ jboolean Impl_nativeProcessRaw(
                     const jfloat* mData = maskGuard.get();
                     if (mData[0] == 99999.0f) {
                         // Stream format: [0]=99999, [1]=numMasks
-                        size_t numMasks = static_cast<size_t>(mData[1]);
+                        if (!std::isfinite(mData[1]) || mData[1] < 0.0f) {
+                            break;
+                        }
+                        size_t numMasks = std::min(static_cast<size_t>(mData[1]), size_t(100));
                         size_t offset = 2;
                         for (size_t m = 0; m < numMasks && offset + 16 <= static_cast<size_t>(maskFloats); ++m) {
                             light_rumor::MaskLayer layer;
@@ -417,6 +420,8 @@ jboolean Impl_nativeProcessRaw(
                                         layer.linearEnd = {mData[offset + 2], mData[offset + 3]};
                                         layer.linearFeather = std::clamp(mData[offset + 4], 0.0f, 1.0f);
                                         offset += 5;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -428,18 +433,27 @@ jboolean Impl_nativeProcessRaw(
                                         layer.radialAngle = mData[offset + 4];
                                         layer.radialFeather = std::clamp(mData[offset + 5], 0.0f, 1.0f);
                                         offset += 6;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
                                 case light_rumor::MaskType::PolygonBezier: {
                                     if (offset + 2 <= static_cast<size_t>(maskFloats)) {
                                         layer.polygonFeather = mData[offset + 0];
-                                        size_t numVerts = static_cast<size_t>(mData[offset + 1]);
+                                        float vCount = mData[offset + 1];
                                         offset += 2;
+                                        if (!std::isfinite(vCount) || vCount < 0.0f) {
+                                            offset = static_cast<size_t>(maskFloats);
+                                            break;
+                                        }
+                                        size_t numVerts = std::min(static_cast<size_t>(vCount), size_t(10000));
                                         for (size_t v = 0; v < numVerts && offset + 2 <= static_cast<size_t>(maskFloats); ++v) {
                                             layer.polygonVertices.push_back({mData[offset + 0], mData[offset + 1]});
                                             offset += 2;
                                         }
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -447,8 +461,13 @@ jboolean Impl_nativeProcessRaw(
                                     if (offset + 3 <= static_cast<size_t>(maskFloats)) {
                                         layer.brushBaseRadius = mData[offset + 0];
                                         layer.brushFeather = mData[offset + 1];
-                                        size_t numStrokes = static_cast<size_t>(mData[offset + 2]);
+                                        float sCount = mData[offset + 2];
                                         offset += 3;
+                                        if (!std::isfinite(sCount) || sCount < 0.0f) {
+                                            offset = static_cast<size_t>(maskFloats);
+                                            break;
+                                        }
+                                        size_t numStrokes = std::min(static_cast<size_t>(sCount), size_t(50000));
                                         for (size_t s = 0; s < numStrokes && offset + 4 <= static_cast<size_t>(maskFloats); ++s) {
                                             light_rumor::BrushStrokePoint pt;
                                             pt.x = mData[offset + 0];
@@ -458,6 +477,8 @@ jboolean Impl_nativeProcessRaw(
                                             layer.brushStrokes.push_back(pt);
                                             offset += 4;
                                         }
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -468,6 +489,8 @@ jboolean Impl_nativeProcessRaw(
                                         layer.lumaFeatherLow = mData[offset + 2];
                                         layer.lumaFeatherHigh = mData[offset + 3];
                                         offset += 4;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -481,6 +504,8 @@ jboolean Impl_nativeProcessRaw(
                                         layer.colorTolLum = mData[offset + 5];
                                         layer.colorFeather = mData[offset + 6];
                                         offset += 7;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -490,6 +515,8 @@ jboolean Impl_nativeProcessRaw(
                                         layer.depthMax = mData[offset + 1];
                                         layer.depthFeather = mData[offset + 2];
                                         offset += 3;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
                                     break;
                                 }
@@ -498,7 +525,14 @@ jboolean Impl_nativeProcessRaw(
                                         layer.edgeThreshold = mData[offset + 0];
                                         layer.edgeFeather = mData[offset + 1];
                                         offset += 2;
+                                    } else {
+                                        offset = static_cast<size_t>(maskFloats);
                                     }
+                                    break;
+                                }
+                                default: {
+                                    // Unknown mask type encountered; terminate parsing safely to avoid cascading offsets
+                                    offset = static_cast<size_t>(maskFloats);
                                     break;
                                 }
                             }
