@@ -262,6 +262,7 @@ object XmpPresetParser {
             append("   crs:Group=\"${escapeXml(preset.category)}\"\n")
             append("   crs:Temperature=\"${p.kelvin.toInt()}\"\n")
             append("   crs:Tint=\"${String.format(java.util.Locale.US, "%.1f", p.tint)}\"\n")
+            append("   crs:ShadowTint=\"${p.shadowTintG.toInt()}\"\n")
             append("   crs:Exposure2012=\"${String.format(java.util.Locale.US, "%+.2f", p.exposureEV)}\"\n")
             append("   crs:Contrast2012=\"${p.contrast.toInt()}\"\n")
             append("   crs:Highlights2012=\"${p.highlights.toInt()}\"\n")

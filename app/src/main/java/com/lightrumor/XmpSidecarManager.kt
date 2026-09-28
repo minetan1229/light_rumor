@@ -250,33 +250,29 @@ object XmpSidecarManager {
             updates["crs:Sharpness"] = "${params.sharpeningAmount.toInt()}"
             updates["crs:LuminanceSmoothing"] = "${params.luminanceNR.toInt()}"
 
-            // HSL 8-Color Mixer
+            // HSL 8-Color Mixer (常に現在の値を上書きし、0リセット時に古いタグが残存するのを防止)
             val colorNames = listOf("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
             for (i in colorNames.indices) {
                 val cName = colorNames[i]
                 val band = params.hslBands[i]
-                if (Math.abs(band.hueShift) > 0.01f) updates["crs:HueAdjustment$cName"] = "${band.hueShift.toInt()}"
-                if (Math.abs(band.saturation) > 0.01f) updates["crs:SaturationAdjustment$cName"] = "${band.saturation.toInt()}"
-                if (Math.abs(band.luminance) > 0.01f) updates["crs:LuminanceAdjustment$cName"] = "${band.luminance.toInt()}"
+                updates["crs:HueAdjustment$cName"] = "${band.hueShift.toInt()}"
+                updates["crs:SaturationAdjustment$cName"] = "${band.saturation.toInt()}"
+                updates["crs:LuminanceAdjustment$cName"] = "${band.luminance.toInt()}"
             }
 
-            // Split Toning (明暗別色補正)
-            if (params.splitToning.highlightsSat > 0.01f || params.splitToning.shadowsSat > 0.01f) {
-                updates["crs:SplitToningHighlightHue"] = "${params.splitToning.highlightsHue.toInt()}"
-                updates["crs:SplitToningHighlightSaturation"] = "${params.splitToning.highlightsSat.toInt()}"
-                updates["crs:SplitToningShadowHue"] = "${params.splitToning.shadowsHue.toInt()}"
-                updates["crs:SplitToningShadowSaturation"] = "${params.splitToning.shadowsSat.toInt()}"
-                updates["crs:SplitToningBalance"] = "${params.splitToning.balance.toInt()}"
-            }
+            // Split Toning (明暗別色補正 - 0リセット時も確実に上書き)
+            updates["crs:SplitToningHighlightHue"] = "${params.splitToning.highlightsHue.toInt()}"
+            updates["crs:SplitToningHighlightSaturation"] = "${params.splitToning.highlightsSat.toInt()}"
+            updates["crs:SplitToningShadowHue"] = "${params.splitToning.shadowsHue.toInt()}"
+            updates["crs:SplitToningShadowSaturation"] = "${params.splitToning.shadowsSat.toInt()}"
+            updates["crs:SplitToningBalance"] = "${params.splitToning.balance.toInt()}"
 
             // Lens Correction (レンズ補正)
-            if (params.lensCorrection.enableProfileCorrection) {
-                updates["crs:LensProfileEnable"] = "1"
-                updates["crs:LensManualDistortionAmount"] = "${params.lensCorrection.distortionCorrection.toInt()}"
-                updates["crs:VignetteAmount"] = "${params.lensCorrection.vignettingCorrection.toInt()}"
-                if (params.lensCorrection.defringePurple > 0.01f) updates["crs:DefringePurpleAmount"] = "${params.lensCorrection.defringePurple.toInt()}"
-                if (params.lensCorrection.defringeGreen > 0.01f) updates["crs:DefringeGreenAmount"] = "${params.lensCorrection.defringeGreen.toInt()}"
-            }
+            updates["crs:LensProfileEnable"] = if (params.lensCorrection.enableProfileCorrection) "1" else "0"
+            updates["crs:LensManualDistortionAmount"] = "${params.lensCorrection.distortionCorrection.toInt()}"
+            updates["crs:VignetteAmount"] = "${params.lensCorrection.vignettingCorrection.toInt()}"
+            updates["crs:DefringePurpleAmount"] = "${params.lensCorrection.defringePurple.toInt()}"
+            updates["crs:DefringeGreenAmount"] = "${params.lensCorrection.defringeGreen.toInt()}"
 
             // Detail & Noise Reduction
             updates["crs:SharpenRadius"] = String.format(java.util.Locale.US, "%.1f", params.sharpeningRadius)
