@@ -112,14 +112,7 @@ fun LightroomSlider(
             Text(
                 text = formattedValue,
                 style = LightRumorTheme.typography.ValueReadout,
-                color = if (isNonZero) colors.accentAmber else colors.textSecondary,
-                modifier = Modifier.clickable {
-                    if (isNonZero) {
-                        currentHapticManager?.performZeroSnap()
-                        currentOnValueChange(defaultValue)
-                        currentOnFinished?.invoke()
-                    }
-                }
+                color = if (isNonZero) colors.accentAmber else colors.textSecondary
             )
         }
 

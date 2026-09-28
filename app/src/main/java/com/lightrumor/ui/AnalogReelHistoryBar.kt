@@ -205,35 +205,40 @@ fun AnalogReelHistoryBar(
         }
 
         // 2. 35MM ANALOG FILM REEL STRIP
+        val sprocketDraggableModifier = Modifier.draggable(
+            orientation = Orientation.Horizontal,
+            state = rememberDraggableState { delta ->
+                dragAccumulator += delta
+                val threshold = 35f
+                if (dragAccumulator > threshold) {
+                    dragAccumulator = 0f
+                    if (historyManager.canUndo()) {
+                        hapticManager?.performDialTick()
+                        historyManager.undo()?.let { onStateRestored(it) }
+                    }
+                } else if (dragAccumulator < -threshold) {
+                    dragAccumulator = 0f
+                    if (historyManager.canRedo()) {
+                        hapticManager?.performDialTick()
+                        historyManager.redo()?.let { onStateRestored(it) }
+                    }
+                }
+            }
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp)
                 .background(Color(0xFF0D0E10))
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        dragAccumulator += delta
-                        val threshold = 35f
-                        if (dragAccumulator > threshold) {
-                            dragAccumulator = 0f
-                            if (historyManager.canUndo()) {
-                                hapticManager?.performDialTick()
-                                historyManager.undo()?.let { onStateRestored(it) }
-                            }
-                        } else if (dragAccumulator < -threshold) {
-                            dragAccumulator = 0f
-                            if (historyManager.canRedo()) {
-                                hapticManager?.performDialTick()
-                                historyManager.redo()?.let { onStateRestored(it) }
-                            }
-                        }
-                    }
-                )
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(12.dp).padding(horizontal = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .then(sprocketDraggableModifier)
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -270,7 +275,11 @@ fun AnalogReelHistoryBar(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(12.dp).padding(horizontal = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .then(sprocketDraggableModifier)
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

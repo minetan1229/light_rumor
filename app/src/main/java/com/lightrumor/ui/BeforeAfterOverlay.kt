@@ -190,20 +190,26 @@ fun BeforeAfterOverlay(
                             }
                             if (isLongPressed) {
                                 isHoldBefore = true
-                                tryAwaitRelease()
-                                isHoldBefore = false
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    isHoldBefore = false
+                                }
                             }
                         }
                     }
                 )
             }
             .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var prevCentroid = Offset.Zero
                     var prevSpan = 0f
                     val totalW = size.width.toFloat()
                     val totalH = size.height.toFloat()
+                    var isDragging = false
+                    var totalDrag = Offset.Zero
 
                     do {
                         val event = awaitPointerEvent()
@@ -230,8 +236,14 @@ fun BeforeAfterOverlay(
                             prevSpan = 0f
                             val p = pressedPointers[0]
                             val dragDelta = p.position - p.previousPosition
-                            panOffset = clampOffset(panOffset + dragDelta, zoomScale, totalW, totalH)
-                            p.consume()
+                            totalDrag += dragDelta
+                            if (!isDragging && totalDrag.getDistance() > touchSlop) {
+                                isDragging = true
+                            }
+                            if (isDragging) {
+                                panOffset = clampOffset(panOffset + dragDelta, zoomScale, totalW, totalH)
+                                p.consume()
+                            }
                         } else {
                             prevSpan = 0f
                         }

@@ -1,8 +1,10 @@
 package com.lightrumor.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +29,10 @@ fun AddMaskModal(
 ) {
     val colors = LightRumorTheme.colors
 
+    BackHandler {
+        onDismiss()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -40,7 +47,9 @@ fun AddMaskModal(
                 .border(1.dp, colors.accentAmber, RoundedCornerShape(4.dp))
                 .padding(14.dp)
                 .verticalScroll(rememberScrollState())
-                .clickable(enabled = false) {}
+                .pointerInput(Unit) {
+                    detectTapGestures { /* consume taps to prevent closing modal */ }
+                }
         ) {
             Text(
                 text = "マスク種別を選択",

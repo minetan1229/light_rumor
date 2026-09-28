@@ -319,11 +319,6 @@ private fun PresetCard(
             }
             .pointerInput(preset.id) {
                 detectTapGestures(
-                    onPress = {
-                        currentOnHover(true)
-                        tryAwaitRelease()
-                        currentOnHover(false)
-                    },
                     onTap = {
                         currentOnClick()
                     }

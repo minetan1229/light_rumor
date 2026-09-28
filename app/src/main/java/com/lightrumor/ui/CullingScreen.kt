@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -153,6 +154,9 @@ fun CullingScreen(
                     .height(48.dp)
                     .background(colors.surface.copy(alpha = 0.95f))
                     .border(1.dp, colors.borderStrong)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* consume tap event to prevent passing through to photo viewport */ }
+                    }
                     .padding(horizontal = 8.dp)
                     .align(Alignment.TopCenter),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -289,6 +293,9 @@ fun CullingScreen(
                 .fillMaxWidth()
                 .background(colors.surface.copy(alpha = 0.95f))
                 .border(1.dp, colors.borderStrong)
+                .pointerInput(Unit) {
+                    detectTapGestures { /* consume tap event to prevent passing through to photo viewport */ }
+                }
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {

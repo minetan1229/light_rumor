@@ -36,10 +36,11 @@ fun BatchSyncDialog(
     onSyncApplied: (BatchSyncOptions) -> Unit
 ) {
     var options by remember { mutableStateOf(BatchSyncOptions()) }
+    var isExecuting by remember { mutableStateOf(false) }
     val colors = LightRumorTheme.colors
     val coroutineScope = rememberCoroutineScope()
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!isExecuting) onDismiss() }) {
         Card(
             shape = RoundedCornerShape(4.dp),
             colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -164,7 +165,7 @@ fun BatchSyncDialog(
                         modifier = Modifier
                             .background(colors.surfaceElevated, RoundedCornerShape(2.dp))
                             .border(1.dp, colors.borderSubtle, RoundedCornerShape(2.dp))
-                            .clickable { onDismiss() }
+                            .clickable(enabled = !isExecuting) { onDismiss() }
                             .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
@@ -179,8 +180,10 @@ fun BatchSyncDialog(
 
                     Box(
                         modifier = Modifier
-                            .background(colors.accentAmber, RoundedCornerShape(2.dp))
-                            .clickable {
+                            .background(if (isExecuting) colors.surfaceElevated else colors.accentAmber, RoundedCornerShape(2.dp))
+                            .clickable(enabled = !isExecuting) {
+                                if (isExecuting) return@clickable
+                                isExecuting = true
                                 // Apply to all target items in memory and asynchronously write to XMP
                                 val currentOptions = options
                                 coroutineScope.launch {
@@ -200,18 +203,18 @@ fun BatchSyncDialog(
                                             XmpSidecarManager.scheduleSaveSidecar(target.filePath, target.metadata, target.developParams)
                                         }
                                     }
+                                    onSyncApplied(currentOptions)
+                                    onDismiss()
                                 }
-                                onSyncApplied(options)
-                                onDismiss()
                             }
                             .padding(horizontal = 16.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = "同期実行",
+                            text = if (isExecuting) "同期中..." else "同期実行",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = colors.background
+                            color = if (isExecuting) colors.textSecondary else colors.background
                         )
                     }
                 }

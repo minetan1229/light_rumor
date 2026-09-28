@@ -157,21 +157,22 @@ fun QuickOpenScreen(
 
                     // 全選択 / 解除
                     if (currentList.isNotEmpty()) {
+                        val isAllCurrentSelected = currentList.all { it.uri.toString() in selectedItemUris }
                         Box(
                             modifier = Modifier
                                 .background(colors.surfaceElevated, LightRumorShapes.Panel)
                                 .border(1.dp, colors.borderSubtle, LightRumorShapes.Panel)
                                 .clickable {
-                                    selectedItemUris = if (selectedItemUris.size == currentList.size) {
-                                        emptySet()
+                                    selectedItemUris = if (isAllCurrentSelected) {
+                                        selectedItemUris - currentList.map { it.uri.toString() }.toSet()
                                     } else {
-                                        currentList.map { it.uri.toString() }.toSet()
+                                        selectedItemUris + currentList.map { it.uri.toString() }.toSet()
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (selectedItemUris.size == currentList.size) "全解除" else "すべて選択",
+                                text = if (isAllCurrentSelected) "全解除" else "すべて選択",
                                 style = LightRumorTheme.typography.Button,
                                 color = colors.accentAmber
                             )
@@ -374,9 +375,13 @@ fun QuickOpenScreen(
                                             .background(colors.surfaceElevated, LightRumorShapes.Button)
                                             .border(1.dp, colors.accentRed, LightRumorShapes.Button)
                                             .clickable {
-                                                val toDelete = selectedItemUris.toList()
-                                                onDeleteRecentItems(toDelete)
-                                                selectedItemUris = emptySet()
+                                                val toDelete = selectedItemUris.filter { uriStr ->
+                                                    recentItems.any { it.uri.toString() == uriStr }
+                                                }
+                                                if (toDelete.isNotEmpty()) {
+                                                    onDeleteRecentItems(toDelete)
+                                                    selectedItemUris = selectedItemUris - toDelete.toSet()
+                                                }
                                             }
                                             .padding(horizontal = 12.dp, vertical = 9.dp)
                                     ) {
