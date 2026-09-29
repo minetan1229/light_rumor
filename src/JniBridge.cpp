@@ -381,12 +381,10 @@ jboolean Impl_nativeProcessRaw(
                     const jfloat* mData = maskGuard.get();
                     if (mData[0] == 99999.0f) {
                         // Stream format: [0]=99999, [1]=numMasks
-                        if (!std::isfinite(mData[1]) || mData[1] < 0.0f) {
-                            break;
-                        }
-                        size_t numMasks = std::min(static_cast<size_t>(mData[1]), size_t(100));
-                        size_t offset = 2;
-                        for (size_t m = 0; m < numMasks && offset + 16 <= static_cast<size_t>(maskFloats); ++m) {
+                        if (std::isfinite(mData[1]) && mData[1] >= 0.0f) {
+                            size_t numMasks = std::min(static_cast<size_t>(mData[1]), size_t(100));
+                            size_t offset = 2;
+                            for (size_t m = 0; m < numMasks && offset + 16 <= static_cast<size_t>(maskFloats); ++m) {
                             light_rumor::MaskLayer layer;
                             layer.id = "mask_" + std::to_string(m);
                             layer.name = "Layer " + std::to_string(m + 1);
@@ -537,13 +535,14 @@ jboolean Impl_nativeProcessRaw(
                                 }
                             }
 
-                            if (layer.enabled) {
-                                params.maskLayers.push_back(layer);
+                                if (layer.enabled) {
+                                    params.maskLayers.push_back(layer);
+                                }
                             }
                         }
                     } else if (maskFloats >= 16) {
-                        // Legacy 16-float fallback
-                        size_t numMasks = static_cast<size_t>(maskFloats / 16);
+                    // Legacy 16-float fallback
+                    size_t numMasks = static_cast<size_t>(maskFloats / 16);
                         for (size_t m = 0; m < numMasks; ++m) {
                             const jfloat* mPtr = &mData[m * 16];
                             if (mPtr[1] < 0.5f) continue; // disabled
