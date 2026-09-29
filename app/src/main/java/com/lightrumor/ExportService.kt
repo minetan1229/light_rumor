@@ -35,6 +35,9 @@ class ExportService : Service() {
         const val EXTRA_ENABLE_WATERMARK = "extra_enable_watermark"
         const val EXTRA_WATERMARK_TEXT = "extra_watermark_text"
 
+        const val EXTRA_TASK_ID = "extra_task_id"
+        private val payloadRepository = java.util.concurrent.ConcurrentHashMap<String, Pair<DevelopmentParams?, List<MaskLayerState>>>()
+
         fun startExport(
             context: Context,
             inputPath: String,
@@ -43,15 +46,16 @@ class ExportService : Service() {
             masks: List<MaskLayerState> = emptyList(),
             config: ExportConfig? = null
         ) {
+            val taskId = java.util.UUID.randomUUID().toString()
+            payloadRepository[taskId] = Pair(params, masks)
+
             val intent = Intent(context, ExportService::class.java).apply {
                 action = ACTION_START_EXPORT
+                putExtra(EXTRA_TASK_ID, taskId)
                 putExtra(EXTRA_INPUT_PATH, inputPath)
                 putExtra(EXTRA_OUTPUT_PATH, outputPath)
                 if (params != null) {
                     putExtra(EXTRA_PARAMS_JSON, EditHistoryCatalog.paramsToJson(params))
-                }
-                if (masks.isNotEmpty()) {
-                    putExtra(EXTRA_MASKS_JSON, EditHistoryCatalog.masksToJson(masks))
                 }
                 if (config != null) {
                     putExtra(EXTRA_FORMAT, config.format.name)
@@ -85,19 +89,28 @@ class ExportService : Service() {
 
         when (intent?.action) {
             ACTION_START_EXPORT -> {
+                val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+                val payload = taskId?.let { payloadRepository.remove(it) }
+
                 val inputPath = intent.getStringExtra(EXTRA_INPUT_PATH) ?: ""
                 val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH) ?: ""
-                val paramsJson = intent.getStringExtra(EXTRA_PARAMS_JSON)
-                val params = if (!paramsJson.isNullOrEmpty()) {
-                    EditHistoryCatalog.jsonToParams(paramsJson)
-                } else {
-                    DevelopmentParams()
+
+                val params = payload?.first ?: run {
+                    val paramsJson = intent.getStringExtra(EXTRA_PARAMS_JSON)
+                    if (!paramsJson.isNullOrEmpty()) {
+                        EditHistoryCatalog.jsonToParams(paramsJson)
+                    } else {
+                        DevelopmentParams()
+                    }
                 }
-                val masksJson = intent.getStringExtra(EXTRA_MASKS_JSON)
-                val masks = if (!masksJson.isNullOrEmpty()) {
-                    EditHistoryCatalog.jsonToMasks(masksJson)
-                } else {
-                    emptyList()
+
+                val masks = payload?.second ?: run {
+                    val masksJson = intent.getStringExtra(EXTRA_MASKS_JSON)
+                    if (!masksJson.isNullOrEmpty()) {
+                        EditHistoryCatalog.jsonToMasks(masksJson)
+                    } else {
+                        emptyList()
+                    }
                 }
 
                 val formatStr = intent.getStringExtra(EXTRA_FORMAT)

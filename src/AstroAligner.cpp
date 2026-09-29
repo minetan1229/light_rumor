@@ -384,15 +384,16 @@ bool AstroAligner::stackKappaSigma(const std::vector<std::vector<FloatRGBA>>& fr
 
                         if (validCount <= 2) break;
 
-                        std::sort(currentValid, currentValid + validCount);
-                        float medianVal = currentValid[validCount / 2];
+                        size_t midIdx = validCount / 2;
+                        std::nth_element(currentValid, currentValid + midIdx, currentValid + validCount);
+                        float medianVal = currentValid[midIdx];
 
                         float absDiffs[128];
                         for (size_t i = 0; i < validCount; ++i) {
                             absDiffs[i] = std::abs(currentValid[i] - medianVal);
                         }
-                        std::sort(absDiffs, absDiffs + validCount);
-                        float mad = absDiffs[validCount / 2];
+                        std::nth_element(absDiffs, absDiffs + midIdx, absDiffs + validCount);
+                        float mad = absDiffs[midIdx];
                         float sigma = std::max(1.4826f * mad, 0.005f);
 
                         bool changed = false;
@@ -428,16 +429,17 @@ bool AstroAligner::stackKappaSigma(const std::vector<std::vector<FloatRGBA>>& fr
 
                         if (currentValidBuf.size() <= 2) break;
 
-                        std::sort(currentValidBuf.begin(), currentValidBuf.end());
-                        float medianVal = currentValidBuf[currentValidBuf.size() / 2];
+                        size_t midIdx = currentValidBuf.size() / 2;
+                        std::nth_element(currentValidBuf.begin(), currentValidBuf.begin() + midIdx, currentValidBuf.end());
+                        float medianVal = currentValidBuf[midIdx];
 
                         // Robust MAD (Median Absolute Deviation) estimator: sigma = 1.4826 * MAD
                         absDiffsBuf.resize(currentValidBuf.size());
                         for (size_t i = 0; i < currentValidBuf.size(); ++i) {
                             absDiffsBuf[i] = std::abs(currentValidBuf[i] - medianVal);
                         }
-                        std::sort(absDiffsBuf.begin(), absDiffsBuf.end());
-                        float mad = absDiffsBuf[absDiffsBuf.size() / 2];
+                        std::nth_element(absDiffsBuf.begin(), absDiffsBuf.begin() + midIdx, absDiffsBuf.end());
+                        float mad = absDiffsBuf[midIdx];
                         float sigma = std::max(1.4826f * mad, 0.005f);
 
                         bool changed = false;

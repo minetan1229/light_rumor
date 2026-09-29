@@ -258,11 +258,13 @@ bool FocusStacker::stackMultipleExposure(const std::vector<std::vector<FloatRGBA
                     g += blend.g * opacity;
                     b += blend.b * opacity;
                     break;
-                case MultiExposureBlendMode::Average:
-                    r = (r * (1.0f - opacity * 0.5f)) + (blend.r * opacity * 0.5f);
-                    g = (g * (1.0f - opacity * 0.5f)) + (blend.g * opacity * 0.5f);
-                    b = (b * (1.0f - opacity * 0.5f)) + (blend.b * opacity * 0.5f);
+                case MultiExposureBlendMode::Average: {
+                    float w = opacity / static_cast<float>(i + 1);
+                    r = (r * (1.0f - w)) + (blend.r * w);
+                    g = (g * (1.0f - w)) + (blend.g * w);
+                    b = (b * (1.0f - w)) + (blend.b * w);
                     break;
+                }
                 case MultiExposureBlendMode::Screen: {
                     float cr = std::clamp(r, 0.0f, 1.0f);
                     float cg = std::clamp(g, 0.0f, 1.0f);

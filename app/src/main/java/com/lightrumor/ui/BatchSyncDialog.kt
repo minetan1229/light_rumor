@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.lightrumor.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -197,8 +198,8 @@ fun BatchSyncDialog(
                                         }
                                     }
                                     
-                                    // IOスレッドでファイル保存
-                                    withContext(Dispatchers.IO) {
+                                    // IOスレッドでファイル保存（画面離脱や破棄による中断を防止）
+                                    withContext(NonCancellable + Dispatchers.IO) {
                                         targetItems.forEach { target ->
                                             XmpSidecarManager.scheduleSaveSidecar(target.filePath, target.metadata, target.developParams)
                                         }
