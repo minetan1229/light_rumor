@@ -74,13 +74,24 @@ fun buildPhotoDevelopColorMatrix(params: DevelopmentParams): ColorMatrix {
     val isMono = params.isMonochrome || params.colorProfile == "monochrome"
 
     return if (isMono) {
-        val wR = params.monochromeWeights.getOrElse(0) { 0.2126f }
-        val wG = params.monochromeWeights.getOrElse(3) { 0.7152f }
-        val wB = params.monochromeWeights.getOrElse(5) { 0.0722f }
-        val sum = (wR + wG + wB).coerceAtLeast(0.001f)
-        val nR = (wR / sum) * effectiveScale
-        val nG = (wG / sum) * effectiveScale
-        val nB = (wB / sum) * effectiveScale
+        val w0 = params.monochromeWeights.getOrElse(0) { 0.18f }
+        val w1 = params.monochromeWeights.getOrElse(1) { 0.24f }
+        val w2 = params.monochromeWeights.getOrElse(2) { 0.22f }
+        val w3 = params.monochromeWeights.getOrElse(3) { 0.16f }
+        val w4 = params.monochromeWeights.getOrElse(4) { 0.08f }
+        val w5 = params.monochromeWeights.getOrElse(5) { 0.06f }
+        val w6 = params.monochromeWeights.getOrElse(6) { 0.03f }
+        val w7 = params.monochromeWeights.getOrElse(7) { 0.03f }
+
+        // 8色バンドの重みをRGB輝度ベクトルへ射影合成
+        val effR = (w0 * 1.0f + w1 * 0.70f + w2 * 0.50f + w6 * 0.35f + w7 * 0.60f)
+        val effG = (w1 * 0.30f + w2 * 0.50f + w3 * 1.00f + w4 * 0.50f)
+        val effB = (w4 * 0.50f + w5 * 1.00f + w6 * 0.65f + w7 * 0.40f)
+
+        val totalEff = (effR + effG + effB).coerceAtLeast(0.001f)
+        val nR = (effR / totalEff) * effectiveScale
+        val nG = (effG / totalEff) * effectiveScale
+        val nB = (effB / totalEff) * effectiveScale
 
         ColorMatrix(
             floatArrayOf(
@@ -102,12 +113,102 @@ fun buildPhotoDevelopColorMatrix(params: DevelopmentParams): ColorMatrix {
         val offG = (invSat * lumG) * effectiveScale
         val offB = (invSat * lumB) * effectiveScale
 
+        // ベースのトーン・WB・露出行列 B (3x3)
+        // 行0: [mR, offG, offB]
+        // 行1: [offR, mG, offB]
+        // 行2: [offR, offG, mB]
+        val b00 = mR;   val b01 = offG; val b02 = offB
+        val b10 = offR; val b11 = mG;   val b12 = offB
+        val b20 = offR; val b21 = offG; val b22 = mB
+
+        // 8色HSLバンドおよびプライマリキャリブレーションの補正行列 C (3x3) を単位行列から構築
+        var c00 = 1.0f; var c01 = 0.0f; var c02 = 0.0f
+        var c10 = 0.0f; var c11 = 1.0f; var c12 = 0.0f
+        var c20 = 0.0f; var c21 = 0.0f; var c22 = 1.0f
+
+        // プライマリキャリブレーションの適用
+        val prH = params.primaryRed.hueShift * 0.005f
+        val prS = params.primaryRed.saturationShift * 0.005f
+        c10 += prH; c20 -= prH; c00 += prS; c10 -= prS * 0.5f; c20 -= prS * 0.5f
+
+        val pgH = params.primaryGreen.hueShift * 0.005f
+        val pgS = params.primaryGreen.saturationShift * 0.005f
+        c01 -= pgH; c21 += pgH; c11 += pgS; c01 -= pgS * 0.5f; c21 -= pgS * 0.5f
+
+        val pbH = params.primaryBlue.hueShift * 0.005f
+        val pbS = params.primaryBlue.saturationShift * 0.005f
+        c12 -= pbH; c02 += pbH; c22 += pbS; c02 -= pbS * 0.5f; c12 -= pbS * 0.5f
+
+        // 8-Color HSL バンドの寄与を加算
+        if (params.hslBands.size >= 8) {
+            // Band 0: Red
+            val b0 = params.hslBands[0]
+            val h0 = b0.hueShift * 0.005f; val s0 = b0.saturation * 0.006f; val l0 = b0.luminance * 0.005f
+            c10 += h0; c20 -= h0
+            c00 += s0 + l0; c10 -= s0 * 0.5f; c20 -= s0 * 0.5f
+
+            // Band 1: Orange
+            val b1 = params.hslBands[1]
+            val h1 = b1.hueShift * 0.004f; val s1 = b1.saturation * 0.004f; val l1 = b1.luminance * 0.004f
+            c01 -= h1; c10 += h1
+            c00 += s1 * 0.6f + l1 * 0.6f; c11 += s1 * 0.4f + l1 * 0.4f; c20 -= s1 * 0.3f
+
+            // Band 2: Yellow
+            val b2 = params.hslBands[2]
+            val h2 = b2.hueShift * 0.005f; val s2 = b2.saturation * 0.005f; val l2 = b2.luminance * 0.004f
+            c01 -= h2; c10 += h2
+            c00 += s2 * 0.5f + l2 * 0.5f; c11 += s2 * 0.5f + l2 * 0.5f; c22 -= s2 * 0.5f
+
+            // Band 3: Green
+            val b3 = params.hslBands[3]
+            val h3 = b3.hueShift * 0.005f; val s3 = b3.saturation * 0.006f; val l3 = b3.luminance * 0.005f
+            c01 -= h3; c21 += h3
+            c11 += s3 + l3; c01 -= s3 * 0.5f; c21 -= s3 * 0.5f
+
+            // Band 4: Aqua
+            val b4 = params.hslBands[4]
+            val h4 = b4.hueShift * 0.004f; val s4 = b4.saturation * 0.004f; val l4 = b4.luminance * 0.004f
+            c12 -= h4; c21 += h4
+            c11 += s4 * 0.5f + l4 * 0.5f; c22 += s4 * 0.5f + l4 * 0.5f; c00 -= s4 * 0.3f
+
+            // Band 5: Blue
+            val b5 = params.hslBands[5]
+            val h5 = b5.hueShift * 0.005f; val s5 = b5.saturation * 0.006f; val l5 = b5.luminance * 0.005f
+            c12 -= h5; c02 += h5
+            c22 += s5 + l5; c02 -= s5 * 0.5f; c12 -= s5 * 0.5f
+
+            // Band 6: Purple
+            val b6 = params.hslBands[6]
+            val h6 = b6.hueShift * 0.004f; val s6 = b6.saturation * 0.004f; val l6 = b6.luminance * 0.004f
+            c02 += h6; c20 -= h6
+            c22 += s6 * 0.6f + l6 * 0.6f; c00 += s6 * 0.4f + l6 * 0.4f; c11 -= s6 * 0.3f
+
+            // Band 7: Magenta
+            val b7 = params.hslBands[7]
+            val h7 = b7.hueShift * 0.005f; val s7 = b7.saturation * 0.005f; val l7 = b7.luminance * 0.004f
+            c20 += h7; c02 -= h7
+            c00 += s7 * 0.5f + l7 * 0.5f; c22 += s7 * 0.5f + l7 * 0.5f; c11 -= s7 * 0.5f
+        }
+
+        // 行列積 F = C * B
+        val f00 = c00 * b00 + c01 * b10 + c02 * b20
+        val f01 = c00 * b01 + c01 * b11 + c02 * b21
+        val f02 = c00 * b02 + c01 * b12 + c02 * b22
+
+        val f10 = c10 * b00 + c11 * b10 + c12 * b20
+        val f11 = c10 * b01 + c11 * b11 + c12 * b21
+        val f12 = c10 * b02 + c11 * b12 + c12 * b22
+
+        val f20 = c20 * b00 + c21 * b10 + c22 * b20
+        val f21 = c20 * b01 + c21 * b11 + c22 * b21
+        val f22 = c20 * b02 + c21 * b12 + c22 * b22
+
         ColorMatrix(
             floatArrayOf(
-                mR, offG, offB, 0f, totalLumaOffset,
-                offR, mG, offB, 0f, totalLumaOffset,
-                offR, offG, mB, 0f, totalLumaOffset,
-                0f, 0f, 0f, 1f, 0f
+                f00, f01, f02, 0f, totalLumaOffset,
+                f10, f11, f12, 0f, totalLumaOffset,
+                f20, f21, f22, 0f, totalLumaOffset,
+                0f,  0f,  0f,  1f, 0f
             )
         )
     }

@@ -42,6 +42,8 @@ fun LightroomSlider(
     hapticManager: HapticManager? = null,
     onValueChangeFinished: (() -> Unit)? = null,
     onLongPressDial: (() -> Unit)? = null,
+    trackBrush: androidx.compose.ui.graphics.Brush? = null,
+    trackHeightDp: Float = 3f,
     modifier: Modifier = Modifier
 ) {
     val colors = LightRumorTheme.colors
@@ -182,15 +184,24 @@ fun LightroomSlider(
                 val w = size.width
                 val h = size.height
                 val centerY = h / 2f
-                val trackHeight = 3.dp.toPx()
+                val trackHeight = trackHeightDp.dp.toPx()
 
                 // 1. Base background track
-                drawRoundRect(
-                    color = colors.sliderTrack,
-                    topLeft = Offset(0f, centerY - trackHeight / 2f),
-                    size = Size(w, trackHeight),
-                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
-                )
+                if (trackBrush != null) {
+                    drawRoundRect(
+                        brush = trackBrush,
+                        topLeft = Offset(0f, centerY - trackHeight / 2f),
+                        size = Size(w, trackHeight),
+                        cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                    )
+                } else {
+                    drawRoundRect(
+                        color = colors.sliderTrack,
+                        topLeft = Offset(0f, centerY - trackHeight / 2f),
+                        size = Size(w, trackHeight),
+                        cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                    )
+                }
 
                 // Normalized positions
                 val zeroNorm = if (totalSpan > 0f) ((defaultValue - range.start) / totalSpan).coerceIn(0f, 1f) else 0.5f
@@ -198,21 +209,23 @@ fun LightroomSlider(
                 val valNorm = if (totalSpan > 0f) ((value - range.start) / totalSpan).coerceIn(0f, 1f) else 0.5f
                 val valX = valNorm * w
 
-                // 2. Active fill (from zero/default to current value)
-                val fillLeft = kotlin.math.min(zeroX, valX)
-                val fillWidth = abs(valX - zeroX)
-                if (fillWidth > 0.5f) {
-                    drawRoundRect(
-                        color = colors.accentAmber,
-                        topLeft = Offset(fillLeft, centerY - trackHeight / 2f),
-                        size = Size(fillWidth, trackHeight),
-                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-                    )
+                // 2. Active fill (from zero/default to current value - only for standard solid tracks)
+                if (trackBrush == null) {
+                    val fillLeft = kotlin.math.min(zeroX, valX)
+                    val fillWidth = abs(valX - zeroX)
+                    if (fillWidth > 0.5f) {
+                        drawRoundRect(
+                            color = colors.accentAmber,
+                            topLeft = Offset(fillLeft, centerY - trackHeight / 2f),
+                            size = Size(fillWidth, trackHeight),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
+                    }
                 }
 
                 // 3. Center zero tick line (hairline titanium marker)
                 drawLine(
-                    color = colors.sliderZeroTick,
+                    color = if (trackBrush != null) colors.textPrimary else colors.sliderZeroTick,
                     start = Offset(zeroX, centerY - 5.dp.toPx()),
                     end = Offset(zeroX, centerY + 5.dp.toPx()),
                     strokeWidth = 1.5.dp.toPx()

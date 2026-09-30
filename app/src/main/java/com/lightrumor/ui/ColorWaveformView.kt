@@ -68,26 +68,21 @@ fun ColorWaveformView(
                     softBmp.recycle()
                 }
 
-                // Apply photographic development parameters (exposure, kelvin, tint, contrast, shadows, highlights)
-                val expGain = Math.pow(2.0, params.exposureEV.toDouble()).toFloat().coerceIn(0.05f, 20.0f)
-                val kDiff = (params.kelvin - 5500f) / 5500f
-                val rGain = (1.0f + kDiff * 0.45f).coerceIn(0.2f, 2.5f)
-                val bGain = (1.0f - kDiff * 0.45f).coerceIn(0.2f, 2.5f)
-                val gGain = (1.0f - (params.tint / 200f)).coerceIn(0.2f, 2.0f)
-
-                val cFactor = (params.contrast / 100f).coerceIn(-0.95f, 3.0f)
-                val cScale = 1.0f + cFactor
-                val lumaOffset = ((-0.5f * cScale + 0.5f) * 255f) + (params.shadows * 0.35f + params.highlights * 0.35f) * 0.4f
+                // Apply photographic development parameters (exposure, WB, tone, HSL mixer, monochrome)
+                val cm = buildPhotoDevelopColorMatrix(params).values
+                val m00 = cm[0]; val m01 = cm[1]; val m02 = cm[2]; val m04 = cm[4]
+                val m10 = cm[5]; val m11 = cm[6]; val m12 = cm[7]; val m14 = cm[9]
+                val m20 = cm[10]; val m21 = cm[11]; val m22 = cm[12]; val m24 = cm[14]
 
                 for (i in 0 until reqSize) {
                     val p = pixels[i]
-                    var r = ((p shr 16) and 0xFF).toFloat() * expGain * rGain
-                    var g = ((p shr 8) and 0xFF).toFloat() * expGain * gGain
-                    var b = (p and 0xFF).toFloat() * expGain * bGain
+                    val origR = ((p shr 16) and 0xFF).toFloat()
+                    val origG = ((p shr 8) and 0xFF).toFloat()
+                    val origB = (p and 0xFF).toFloat()
 
-                    r = (r * cScale + lumaOffset).coerceIn(0f, 255f)
-                    g = (g * cScale + lumaOffset).coerceIn(0f, 255f)
-                    b = (b * cScale + lumaOffset).coerceIn(0f, 255f)
+                    val r = (m00 * origR + m01 * origG + m02 * origB + m04).coerceIn(0f, 255f)
+                    val g = (m10 * origR + m11 * origG + m12 * origB + m14).coerceIn(0f, 255f)
+                    val b = (m20 * origR + m21 * origG + m22 * origB + m24).coerceIn(0f, 255f)
 
                     byteBuf[i * 4 + 0] = r.toInt().toByte()
                     byteBuf[i * 4 + 1] = g.toInt().toByte()
