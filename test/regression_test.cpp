@@ -32,7 +32,7 @@ int main() {
             }
         }
         std::vector<uint8_t> jpeg;
-        bool ok = ImageWriter::writeJPEGMemory(jpeg, rgb.data(), w, h, 100, nullptr);
+        bool ok = ImageWriter::writeJPEGMemory(rgb.data(), w, h, 100, ChromaSubsampling::YUV444, nullptr, jpeg);
         REG_ASSERT(ok && jpeg.size() > 100, "quality=100 JPEG write failed");
         REG_ASSERT(jpeg[0] == 0xFF && jpeg[1] == 0xD8, "Missing JPEG SOI");
         REG_ASSERT(jpeg[jpeg.size() - 2] == 0xFF && jpeg[jpeg.size() - 1] == 0xD9, "Missing JPEG EOI");
@@ -80,7 +80,7 @@ int main() {
 
         std::vector<float> mOut;
         MaskLayer layer;
-        MaskEngine::evaluateSingleMask(layer, tiny, {}, -1, 10, mOut);
+        MaskEngine::evaluateSingleMask(layer, tiny, -1, 10, {}, mOut);
         REG_ASSERT(mOut.empty(), "MaskEngine must reject negative width");
 
         LensfunIntegration::applyDefringe(nullptr, nullptr, 10, 10, 50.0f, 50.0f);

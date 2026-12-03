@@ -293,7 +293,7 @@ void MaskEngine::computeSobelEdgeMask(const std::vector<FloatRGBA>& pixels,
                                       int32_t width, int32_t height,
                                       float threshold, float feather, bool invert,
                                       std::vector<float>& outMask) {
-    if (width <= 0 || height <= 0 || frame.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) {
+    if (width <= 0 || height <= 0 || pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) {
         outMask.clear();
         return;
     }
