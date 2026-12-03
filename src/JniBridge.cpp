@@ -28,6 +28,9 @@ struct JniStringUtfGuard {
     JniStringUtfGuard(JNIEnv* e, jstring s) : env(e), jstr(s) {
         if (env && jstr) {
             chars = env->GetStringUTFChars(jstr, nullptr);
+            if (!chars && env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
         }
     }
     ~JniStringUtfGuard() {
@@ -145,13 +148,13 @@ struct JniArrayGuard {
     }
 };
 
-template<> void JniArrayGuard<jbyteArray, jbyte>::init() { elements = env->GetByteArrayElements(jarray, nullptr); }
+template<> void JniArrayGuard<jbyteArray, jbyte>::init() { elements = env->GetByteArrayElements(jarray, nullptr); if (!elements && env->ExceptionCheck()) env->ExceptionClear(); }
 template<> void JniArrayGuard<jbyteArray, jbyte>::release() { if (env && jarray && elements) { env->ReleaseByteArrayElements(jarray, elements, mode); elements = nullptr; } }
 
-template<> void JniArrayGuard<jintArray, jint>::init() { elements = env->GetIntArrayElements(jarray, nullptr); }
+template<> void JniArrayGuard<jintArray, jint>::init() { elements = env->GetIntArrayElements(jarray, nullptr); if (!elements && env->ExceptionCheck()) env->ExceptionClear(); }
 template<> void JniArrayGuard<jintArray, jint>::release() { if (env && jarray && elements) { env->ReleaseIntArrayElements(jarray, elements, mode); elements = nullptr; } }
 
-template<> void JniArrayGuard<jfloatArray, jfloat>::init() { elements = env->GetFloatArrayElements(jarray, nullptr); }
+template<> void JniArrayGuard<jfloatArray, jfloat>::init() { elements = env->GetFloatArrayElements(jarray, nullptr); if (!elements && env->ExceptionCheck()) env->ExceptionClear(); }
 template<> void JniArrayGuard<jfloatArray, jfloat>::release() { if (env && jarray && elements) { env->ReleaseFloatArrayElements(jarray, elements, mode); elements = nullptr; } }
 
 jboolean Impl_nativeInit(JNIEnv* /*env*/, jobject /*thiz*/) {
@@ -382,15 +385,22 @@ jboolean Impl_nativeProcessRaw(
                     if (mData[0] == 99999.0f) {
                         // Stream format: [0]=99999, [1]=numMasks
                         if (std::isfinite(mData[1]) && mData[1] >= 0.0f) {
-                            size_t numMasks = std::min(static_cast<size_t>(mData[1]), size_t(100));
+                            size_t numMasks = static_cast<size_t>(std::clamp(mData[1], 0.0f, 100.0f));
                             size_t offset = 2;
                             for (size_t m = 0; m < numMasks && offset + 16 <= static_cast<size_t>(maskFloats); ++m) {
                             light_rumor::MaskLayer layer;
+                            bool validLayer = true;
                             layer.id = "mask_" + std::to_string(m);
                             layer.name = "Layer " + std::to_string(m + 1);
 
-                            int typeInt = static_cast<int>(mData[offset + 0]);
-                            int boolOpInt = static_cast<int>(mData[offset + 1]);
+                            if (!std::isfinite(mData[offset + 0]) || !std::isfinite(mData[offset + 1])) {
+                                break;
+                            }
+                            int typeInt = static_cast<int>(std::clamp(mData[offset + 0], -1.0f, 100.0f));
+                            int boolOpInt = static_cast<int>(std::clamp(mData[offset + 1], 0.0f, 3.0f));
+                            if (typeInt < 0 || typeInt > 7) {
+                                break;
+                            }
                             layer.type = static_cast<light_rumor::MaskType>(typeInt);
                             layer.booleanOp = static_cast<light_rumor::BooleanOp>(boolOpInt);
                             layer.enabled = (mData[offset + 2] > 0.5f);
@@ -445,7 +455,7 @@ jboolean Impl_nativeProcessRaw(
                                             offset = static_cast<size_t>(maskFloats);
                                             break;
                                         }
-                                        size_t numVerts = std::min(static_cast<size_t>(vCount), size_t(10000));
+                                        size_t numVerts = static_cast<size_t>(std::clamp(vCount, 0.0f, 10000.0f));
                                         for (size_t v = 0; v < numVerts && offset + 2 <= static_cast<size_t>(maskFloats); ++v) {
                                             layer.polygonVertices.push_back({mData[offset + 0], mData[offset + 1]});
                                             offset += 2;
@@ -465,7 +475,7 @@ jboolean Impl_nativeProcessRaw(
                                             offset = static_cast<size_t>(maskFloats);
                                             break;
                                         }
-                                        size_t numStrokes = std::min(static_cast<size_t>(sCount), size_t(50000));
+                                        size_t numStrokes = static_cast<size_t>(std::clamp(sCount, 0.0f, 50000.0f));
                                         for (size_t s = 0; s < numStrokes && offset + 4 <= static_cast<size_t>(maskFloats); ++s) {
                                             light_rumor::BrushStrokePoint pt;
                                             pt.x = mData[offset + 0];
@@ -530,12 +540,13 @@ jboolean Impl_nativeProcessRaw(
                                 }
                                 default: {
                                     // Unknown mask type encountered; terminate parsing safely to avoid cascading offsets
+                                    validLayer = false;
                                     offset = static_cast<size_t>(maskFloats);
                                     break;
                                 }
                             }
 
-                                if (layer.enabled) {
+                                if (validLayer && layer.enabled) {
                                     params.maskLayers.push_back(layer);
                                 }
                             }
@@ -646,6 +657,8 @@ jboolean Impl_nativeProcessRaw(
                             curEnv->ExceptionClear();
                         }
                         curEnv->DeleteLocalRef(jStatus);
+                    } else if (curEnv->ExceptionCheck()) {
+                        curEnv->ExceptionClear();
                     }
                 }
                 if (didAttach) {
