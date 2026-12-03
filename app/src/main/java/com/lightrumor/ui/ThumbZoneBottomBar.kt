@@ -416,16 +416,16 @@ fun ThumbZoneBottomBar(
                             )
                             PhotoThumbnailSelector(
                                 items = filterItems,
-                                selectedId = params.colorProfile.takeIf { it != "monochrome" } ?: "std",
+                                selectedId = matchMonochromeFilterId(params.monochromeWeights),
                                 onItemSelected = {
                                     hapticManager?.performDialTick()
                                     val weights = when (it.id) {
-                                        "red25a" -> floatArrayOf(0.50f, 0.25f, 0.10f, 0.05f, 0.03f, 0.03f, 0.02f, 0.02f)
-                                        "orange_o2" -> floatArrayOf(0.35f, 0.35f, 0.15f, 0.05f, 0.03f, 0.03f, 0.02f, 0.02f)
-                                        "yellow_y2" -> floatArrayOf(0.20f, 0.35f, 0.25f, 0.10f, 0.04f, 0.03f, 0.02f, 0.01f)
-                                        "green_x0" -> floatArrayOf(0.08f, 0.12f, 0.25f, 0.35f, 0.10f, 0.05f, 0.03f, 0.02f)
-                                        "ir720" -> floatArrayOf(0.60f, 0.25f, 0.05f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f)
-                                        else -> floatArrayOf(0.18f, 0.24f, 0.22f, 0.16f, 0.08f, 0.06f, 0.03f, 0.03f)
+                                        "red25a" -> floatArrayOf(0.60f, 0.30f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)
+                                        "orange_o2" -> floatArrayOf(0.45f, 0.35f, 0.20f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)
+                                        "yellow_y2" -> floatArrayOf(0.30f, 0.35f, 0.25f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f)
+                                        "green_x0" -> floatArrayOf(0.05f, 0.15f, 0.25f, 0.45f, 0.10f, 0.0f, 0.0f, 0.0f)
+                                        "ir720" -> floatArrayOf(0.35f, 0.25f, 0.20f, 0.55f, -0.15f, -0.30f, -0.10f, 0.20f)
+                                        else -> floatArrayOf(0.18f, 0.24f, 0.22f, 0.18f, 0.08f, 0.04f, 0.03f, 0.03f)
                                     }
                                     onParamsChange(params.copy(
                                         isMonochrome = true,
@@ -908,4 +908,20 @@ private fun applyFilterToBitmap(src: Bitmap, eightWeights: FloatArray): Bitmap? 
     } catch (_: Throwable) {
         null
     }
+}
+
+
+internal fun matchMonochromeFilterId(weights: FloatArray): String {
+    val presets = listOf(
+        "std" to floatArrayOf(0.18f, 0.24f, 0.22f, 0.18f, 0.08f, 0.04f, 0.03f, 0.03f),
+        "red25a" to floatArrayOf(0.60f, 0.30f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f),
+        "orange_o2" to floatArrayOf(0.45f, 0.35f, 0.20f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f),
+        "yellow_y2" to floatArrayOf(0.30f, 0.35f, 0.25f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f),
+        "green_x0" to floatArrayOf(0.05f, 0.15f, 0.25f, 0.45f, 0.10f, 0.0f, 0.0f, 0.0f),
+        "ir720" to floatArrayOf(0.35f, 0.25f, 0.20f, 0.55f, -0.15f, -0.30f, -0.10f, 0.20f)
+    )
+    if (weights.size < 8) return "std"
+    return presets.firstOrNull { (_, target) ->
+        target.indices.all { idx -> kotlin.math.abs(weights[idx] - target[idx]) < 0.025f }
+    }?.first ?: "std"
 }

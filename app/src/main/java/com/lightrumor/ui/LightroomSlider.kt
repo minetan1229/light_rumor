@@ -50,8 +50,11 @@ fun LightroomSlider(
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
     var internalValue by remember(value) { mutableFloatStateOf(value) }
 
+    val currentRange by rememberUpdatedState(range)
+    val currentStep by rememberUpdatedState(step)
+
     // Format value with sign and units e.g. "+0.75 EV" or "5600 K"
-    val formattedValue = remember(value, unit, displayDecimals) {
+    val formattedValue = remember(value, unit, displayDecimals, defaultValue) {
         val sign = if (value > 0.001f && defaultValue == 0f) "+" else ""
         when (displayDecimals) {
             0 -> "$sign${value.roundToInt()} $unit"
@@ -133,15 +136,12 @@ fun LightroomSlider(
                     orientation = Orientation.Horizontal,
                     state = rememberDraggableState { delta ->
                         if (trackWidthPx > 0f) {
-                            val deltaVal = (delta / trackWidthPx) * totalSpan
-                            val rawVal = (internalValue + deltaVal).coerceIn(range.start, range.endInclusive)
-                            val steppedVal = if (step > 0f) {
-                                val steps = Math.round((rawVal - range.start) / step)
-                                (range.start + steps * step).coerceIn(range.start, range.endInclusive)
-                            } else {
-                                rawVal
-                            }
-                            currentHapticManager?.evaluateMovement(internalValue, steppedVal, range.start, range.endInclusive)
+                            val r = currentRange
+                            val span = (r.endInclusive - r.start).takeIf { it > 0f } ?: 1f
+                            val deltaVal = (delta / trackWidthPx) * span
+                            val rawVal = (internalValue + deltaVal).coerceIn(r.start, r.endInclusive)
+                            val steppedVal = quantizeSliderValue(rawVal, r, currentStep)
+                            currentHapticManager?.evaluateMovement(internalValue, steppedVal, r.start, r.endInclusive)
                             internalValue = rawVal
                             if (steppedVal != currentValue) {
                                 currentOnValueChange(steppedVal)
@@ -169,9 +169,12 @@ fun LightroomSlider(
                         },
                         onTap = { offset ->
                             if (trackWidthPx > 0f) {
+                                val r = currentRange
+                                val span = (r.endInclusive - r.start).takeIf { it > 0f } ?: 1f
                                 val valNorm = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                                val tapValue = range.start + valNorm * totalSpan
-                                currentHapticManager?.evaluateMovement(currentValue, tapValue, range.start, range.endInclusive)
+                                val rawTap = r.start + valNorm * span
+                                val tapValue = quantizeSliderValue(rawTap, r, currentStep)
+                                currentHapticManager?.evaluateMovement(currentValue, tapValue, r.start, r.endInclusive)
                                 internalValue = tapValue
                                 currentOnValueChange(tapValue)
                                 currentOnFinished?.invoke()
@@ -243,4 +246,12 @@ fun LightroomSlider(
             }
         }
     }
+}
+
+
+internal fun quantizeSliderValue(raw: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
+    val clamped = raw.coerceIn(range.start, range.endInclusive)
+    if (step <= 0f) return clamped
+    val steps = Math.round((clamped - range.start) / step)
+    return (range.start + steps * step).coerceIn(range.start, range.endInclusive)
 }

@@ -108,7 +108,7 @@ fun buildPhotoDevelopColorMatrix(params: DevelopmentParams): ColorMatrix {
         val invSat = 1.0f - sat
         val mR = (invSat * lumR + sat) * effectiveScale * rWb * pR * mWb
         val mG = (invSat * lumG + sat) * effectiveScale * gWb * pG
-        val mB = (invSat * lumB + sat) * effectiveScale * bWb * pB
+        val mB = (invSat * lumB + sat) * effectiveScale * bWb * pB * mWb
         val offR = (invSat * lumR) * effectiveScale
         val offG = (invSat * lumG) * effectiveScale
         val offB = (invSat * lumB) * effectiveScale

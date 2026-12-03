@@ -112,7 +112,7 @@ fun CullingScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(currentIndex) {
+                    .pointerInput(currentIndex, items.size) {
                         var totalDrag = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { totalDrag = 0f },
