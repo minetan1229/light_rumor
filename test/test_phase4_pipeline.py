@@ -49,9 +49,9 @@ def run_native_phase4_test():
     print("=======================================================")
 
     candidates = [
-        os.path.join(BASE_DIR, "build", "light_rumor_phase4_test.exe"),
-        os.path.join(BASE_DIR, "build", "Release", "light_rumor_phase4_test.exe"),
-        os.path.join(BASE_DIR, "build", "Debug", "light_rumor_phase4_test.exe"),
+        os.path.join(BASE_DIR, "build", "light_rumor_phase4_test", "light_rumor_phase4_test.exe"),
+        os.path.join(BASE_DIR, "build", "Release", "light_rumor_phase4_test", "light_rumor_phase4_test.exe"),
+        os.path.join(BASE_DIR, "build", "Debug", "light_rumor_phase4_test", "light_rumor_phase4_test.exe"),
         os.path.join(BASE_DIR, "build", "apex_phase4_test.exe"),
         os.path.join(BASE_DIR, "build", "Release", "apex_phase4_test.exe"),
         os.path.join(BASE_DIR, "build", "Debug", "apex_phase4_test.exe"),

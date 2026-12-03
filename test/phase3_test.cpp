@@ -179,8 +179,9 @@ bool testWaveformParadePartition() {
     // Column 3 (Blue parade) at x = 2*subW + subW / 2
     uint32_t pxCol3 = paradeData.rgbaPixels[75 * waveW + (2 * subW + subW / 2)];
     uint8_t r3 = (pxCol3 >> 16) & 0xFF;
+    uint8_t g3 = (pxCol3 >> 8) & 0xFF;
     uint8_t b3 = pxCol3 & 0xFF;
-    LR_TEST_ASSERT(r3 == 0 && b3 > 50, "Col 3 must be pure blue parade channel");
+    LR_TEST_ASSERT(r3 == 0 && g3 <= 30 && b3 > 50, "Col 3 must be blue parade channel (with subtle cyan tint <= 30)");
 
     std::cout << "  ✓ 3-Column RGB Parade partition and titanium dividers verified:\n";
     std::cout << "    - Partition 1 (Red channel):   [0 .. " << subW - 1 << "]\n";

@@ -7,6 +7,10 @@ on:
       - main
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - master
+      - main
   workflow_dispatch:
 
 permissions:
@@ -21,27 +25,34 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
       - name: Configure Android SDK and NDK 27.0.12077973
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
           cat local.properties
-          yes | sdkmanager --licenses || true
-          sdkmanager "ndk;27.0.12077973" "cmake;3.22.1" || true
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
+
+      - name: Validate GLSL Compute Shaders
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
+          for shader in shaders/*.comp; do
+            echo "Validating $shader..."
+            glslangValidator -V --target-env vulkan1.1 "$shader" -o /tmp/shader_check.spv
+          done
 
       - name: Build and Run Native C++ Tests
         run: |
@@ -53,26 +64,46 @@ jobs:
         run: |
           ./gradlew testDebugUnitTest --no-daemon
 
-      - name: Build APK with Gradle
+      - name: Build Debug APK (Verification)
         run: |
           ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Locate and Stage APK
+      - name: Decode Release Keystore (if configured)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release-keystore.jks
+            echo "KEYSTORE_FILE=$PWD/release-keystore.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Release APK with Gradle
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --stacktrace --no-daemon
+
+      - name: Locate and Stage Release APK
         run: |
           mkdir -p dist
-          shopt -s globstar nullglob
-          apks=(**/build/outputs/apk/**/*.apk)
-          TAG="v1.2.0"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${{ github.ref_name }}"
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$RELEASE_APK" ]; then
+            RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           fi
-          if [ ${#apks[@]} -gt 0 ]; then
-            echo "Found APK: ${apks[0]}"
-            cp "${apks[0]}" dist/light_rumor.apk
-            cp "${apks[0]}" "dist/light_rumor-${TAG}.apk"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${{ github.ref }}" != refs/tags/v* ]]; then
+            TAG="v$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)"
+          fi
+          if [ -f "$RELEASE_APK" ]; then
+            echo "Found Release APK: $RELEASE_APK (TAG=$TAG)"
+            cp "$RELEASE_APK" dist/light_rumor.apk
+            cp "$RELEASE_APK" "dist/light_rumor-${TAG}.apk"
             ls -lh dist/
           else
-            echo "Error: No APK file found!"
+            echo "Error: Release APK not found!"
             exit 1
           fi
 
@@ -88,14 +119,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.3.0"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${{ github.ref_name }}"
-          fi
-
+          TAG="${{ github.ref_name }}"
           echo "Publishing release for tag: $TAG"
 
-          printf "## 📱 light_rumor Android APK ($TAG)\n\nスマートフォンから直接ダウンロードしてインストールできます：\n\n👉 **[light_rumor $TAG APKをダウンロードしてインストール](https://github.com/minetan1229/light_rumor/releases/download/$TAG/light_rumor-$TAG.apk)**\n\n### $TAG 更新内容\n- 8色HSLカラーミキサー＆モノクロミキサーのリアルタイム反映（60fps・波形モニター完全同期）\n- 動的グラデーショントラック（前後色相・彩度・輝度）を備えた視覚的操作UIへの刷新\n- 8色光学カラーパレット（常時一覧表示・調整済みLEDインジケーター付き）\n- 色別集中調整モード（ワンタップリセット付き）と全色一覧比較調整モードのデュアルUI\n- カメラプライマリキャリブレーション（赤・緑・青原色）の視覚化・整理\n- クラシック物理光学フィルタープリセット（Red 25A、Orange、Yellow、Green等）の直感操作\n\n### 主な特徴\n- Adobe Lightroom Classic / Capture One / DaVinci Resolve の強みを凝縮\n- 完全手動・32bitリニアRAW現像エンジン（Vulkan / C++20）\n- シネマ級RGB波形モニター（色の波）、フォルスカラー、ゼブラ、フォーカスピーキング\n- 9種の手動マスク、コピースタンプ、XMPプリセット、アナログリール履歴\n- テザー撮影、フォーカススタッキング、星景追尾スタック、ICCソフトプルーフ\n- 完全オフライン（インターネット通信権限なし）\n" > release_notes.md
+          cat <<NOTES > release_notes.md
+## 📱 light_rumor Android APK ($TAG)
+
+スマートフォンから直接ダウンロードしてインストールできます：
+
+👉 **[light_rumor $TAG APKをダウンロードしてインストール](https://github.com/minetan1229/light_rumor/releases/download/$TAG/light_rumor-$TAG.apk)**
+
+詳細はリポジトリの [README.md](https://github.com/minetan1229/light_rumor/blob/$TAG/README.md) を参照してください。
+NOTES
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, uploading APK..."

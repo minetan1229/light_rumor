@@ -346,6 +346,8 @@ bool testAstroAlignmentAndStacking() {
     lightrumor::AffineTransform2D transform;
     bool alignOk = lightrumor::AstroAligner::estimateTransform(detectedStars, tgtStars, transform);
     LR_TEST_ASSERT(alignOk, "Failed to estimate geometric star alignment transform.");
+    LR_TEST_ASSERT(std::isfinite(transform.tx) && std::isfinite(transform.ty), "Estimated transform must be finite.");
+    LR_TEST_ASSERT(std::fabs(transform.tx - 3.0f) < 1.5f && std::fabs(transform.ty - 2.0f) < 1.5f, "Estimated shift must be within 1.5px of ground truth (3.0, 2.0).");
     std::cout << "  ✓ Estimated Celestial Shift: dx = " << transform.tx << " px, dy = " << transform.ty << " px\n";
 
     // 4. Kappa-Sigma Clipping Stack
