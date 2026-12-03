@@ -610,24 +610,13 @@ object LightRumorNativeEngine {
     ): Boolean {
         if (!isAvailable) return false
         val devParams = params.deepCopy().apply {
-            this.outputColorSpace = when (colorSpace) {
-                1 -> ColorSpace.AdobeRGB
-                2 -> ColorSpace.DisplayP3
-                3 -> ColorSpace.LinearSRGB
-                else -> ColorSpace.sRGB
-            }
+            this.outputColorSpace = resolveColorSpace(colorSpace)
             if (applySharpening) {
                 this.sharpeningAmount = sharpeningAmount
             }
         }
         val config = ExportConfig(
-            format = when (format) {
-                1 -> ExportFormat.TIFF16
-                2 -> ExportFormat.TIFF8
-                3 -> ExportFormat.LinearDNG
-                4 -> ExportFormat.WebP
-                else -> ExportFormat.JPEG
-            },
+            format = resolveExportFormat(format),
             jpegQuality = quality,
             maxLongEdge = maxDimension,
             enableWatermark = enableWatermark,
@@ -635,5 +624,11 @@ object LightRumorNativeEngine {
         )
         return exportPhoto(inputPath, outputPath, config, devParams)
     }
+
+    internal fun resolveExportFormat(id: Int): ExportFormat =
+        ExportFormat.entries.find { it.id == id } ?: ExportFormat.JPEG
+
+    internal fun resolveColorSpace(id: Int): ColorSpace =
+        ColorSpace.entries.find { it.id == id } ?: ColorSpace.sRGB
 }
 
