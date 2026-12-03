@@ -1090,15 +1090,14 @@ bool ImageWriter::writeLinearDNG(const std::string& filePath,
     addBytes4(ifd0, 0xC613, 1, 1, 0, 0); // DNGBackwardVersion 1.1.0.0
     addString(ifd0, 0xC614, metadata ? metadata->model : "LightRumor DNG");
     addShort(ifd0, 0xC65A, 21); // CalibrationIlluminant1: D65
-    // ColorMatrix1: sRGB linear → CIE XYZ D65 標準変換マトリクス (IEC 61966-2-1:1999)
-    // [0.4124564, 0.3575761, 0.1804375]
-    // [0.2126729, 0.7151522, 0.0721750]
-    // [0.0193339, 0.1191920, 0.9503041]
-    // 10,000 分母の有理数形式 (TIFF SRATIONAL: numerator / 10000)
+    // ColorMatrix1: CIE XYZ (D65) -> Linear sRGB (Camera Native RGB) per DNG 1.4 spec
+    // [ 3.2404542, -1.5371385, -0.4985314]
+    // [-0.9692660,  1.8760108,  0.0415560]
+    // [ 0.0556434, -0.2040259,  1.0572252]
     std::vector<std::pair<int32_t, int32_t>> colorMatrix1 = {
-        {4125, 10000}, {3576, 10000}, {1804, 10000},
-        {2127, 10000}, {7152, 10000}, { 722, 10000},
-        { 193, 10000}, {1192, 10000}, {9503, 10000}
+        { 32405, 10000}, {-15371, 10000}, { -4985, 10000},
+        { -9693, 10000}, { 18760, 10000}, {   416, 10000},
+        {   556, 10000}, { -2040, 10000}, { 10572, 10000}
     };
     addSRationals(ifd0, 0xC621, colorMatrix1);
 

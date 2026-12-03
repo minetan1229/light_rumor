@@ -119,11 +119,7 @@ bool LensfunIntegration::findProfile(const ExifMetadata& exif, LensProfile& outP
         }
     }
 
-    // Default fallback to standard profile
-    if (!m_impl->database.empty()) {
-        outProfile = m_impl->database[0];
-        return true;
-    }
+    // Unknown lens: do not silently apply an unrelated profile
     return false;
 }
 
