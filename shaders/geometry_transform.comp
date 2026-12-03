@@ -48,7 +48,8 @@ vec4 sampleBilinear(vec2 uv) {
 
 void main() {
     ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
-    if (dstCoord.x >= params.dstSize.x || dstCoord.y >= params.dstSize.y) {
+    if (dstCoord.x >= params.dstSize.x || dstCoord.y >= params.dstSize.y ||
+        params.srcSize.x <= 0 || params.srcSize.y <= 0) {
         return;
     }
 
@@ -59,22 +60,25 @@ void main() {
     if (params.flipH != 0) normDst.x = -normDst.x;
     if (params.flipV != 0) normDst.y = -normDst.y;
 
-    // 2. 90-degree step rotations
-    if (params.rotationSteps == 1) { // 90° CW -> inverse is 90° CCW
-        normDst = vec2(-normDst.y, normDst.x);
+    // 2. 90-degree step rotations (image Y-down coordinates)
+    if (params.rotationSteps == 1) { // 90° CW -> inverse is (y', -x')
+        normDst = vec2(normDst.y, -normDst.x);
     } else if (params.rotationSteps == 2) { // 180°
         normDst = -normDst;
-    } else if (params.rotationSteps == 3) { // 270° CW -> inverse is 90° CW
-        normDst = vec2(normDst.y, -normDst.x);
+    } else if (params.rotationSteps == 3) { // 270° CW -> inverse is (-y', x')
+        normDst = vec2(-normDst.y, normDst.x);
     }
 
-    // 3. Fine Straighten rotation (-angle inverse)
+    // 3. Fine Straighten rotation (-angle inverse) in isotropic aspect space
+    float aspect = float(params.dstSize.x) / float(max(1, params.dstSize.y));
+    vec2 iso = vec2(normDst.x * aspect, normDst.y);
     float c = cos(-params.rotationRad);
     float s = sin(-params.rotationRad);
-    vec2 rotated = vec2(
-        normDst.x * c - normDst.y * s,
-        normDst.x * s + normDst.y * c
+    vec2 rotIso = vec2(
+        iso.x * c - iso.y * s,
+        iso.x * s + iso.y * c
     );
+    vec2 rotated = vec2(rotIso.x / aspect, rotIso.y);
 
     // 4. Keystone Perspective Correction (Inverse projective homography)
     float pV = params.perspectiveV * 0.4;

@@ -21,6 +21,7 @@ layout(push_constant) uniform ScopeUniforms {
     float peakingThreshold;   // Sensitivity (e.g. 0.12 - 0.20)
     float vectorscopeGain;    // Scaling gain (e.g. 1.0 - 2.5)
     float animPhase;          // For moving zebra crawl
+    int scopeDim;             // Scope buffer dimension (e.g. 256)
 } u_params;
 
 // Bindings
@@ -84,7 +85,8 @@ void main() {
 
     int idx = pos.y * u_params.imageWidth + pos.x;
     vec4 px = inPixels[idx];
-    float luma = rgbToLuma(px.rgb);
+    float rawLuma = rgbToLuma(px.rgb);
+    float luma = (isnan(rawLuma) || isinf(rawLuma)) ? 0.0 : rawLuma;
     float ire = luma * 100.0;
 
     // 1. False Color Mode
@@ -96,7 +98,8 @@ void main() {
     else if (u_params.scopeMode == SCOPE_MODE_ZEBRA) {
         if (ire >= u_params.zebraThresholdIRE) {
             // 45-degree diagonal hazard stripes
-            int stripe = int(float(pos.x + pos.y) + u_params.animPhase) % 16;
+            int rawStripe = int(floor(float(pos.x + pos.y) + u_params.animPhase));
+            int stripe = ((rawStripe % 16) + 16) % 16;
             if (stripe < 8) {
                 outPixels[idx] = vec4(0.0, 0.0, 0.0, 1.0); // Black stripe
             } else {
@@ -144,27 +147,32 @@ void main() {
         float cb = -0.168736 * px.r - 0.331264 * px.g + 0.5 * px.b;
         float cr =  0.5 * px.r - 0.418688 * px.g - 0.081312 * px.b;
 
-        // Map to 256x256 circular polar coordinates
-        const int scopeDim = 256;
-        int vx = clamp(int((cb * u_params.vectorscopeGain + 0.5) * float(scopeDim)), 0, scopeDim - 1);
-        int vy = clamp(int(((cr * u_params.vectorscopeGain) * -1.0 + 0.5) * float(scopeDim)), 0, scopeDim - 1);
-
-        atomicAdd(scopeBins[vy * scopeDim + vx], 1u);
+        // Map to circular polar coordinates (discard out-of-range pixels instead of edge clamping)
+        int scopeDim = u_params.scopeDim;
+        if (scopeDim > 0) {
+            int vx = int((cb * u_params.vectorscopeGain + 0.5) * float(scopeDim));
+            int vy = int(((cr * u_params.vectorscopeGain) * -1.0 + 0.5) * float(scopeDim));
+            if (vx >= 0 && vx < scopeDim && vy >= 0 && vy < scopeDim) {
+                atomicAdd(scopeBins[vy * scopeDim + vx], 1u);
+            }
+        }
         outPixels[idx] = px;
     }
     // 5. Waveform Monitor Mode (Luma waveform accumulation across image width)
     else if (u_params.scopeMode == SCOPE_MODE_WAVEFORM) {
-        const int scopeDim = 256;
-        int wx = clamp(int((float(pos.x) / float(max(1, u_params.imageWidth))) * float(scopeDim)), 0, scopeDim - 1);
-        int wy = clamp(scopeDim - 1 - int(clamp(luma, 0.0, 1.0) * float(scopeDim - 1)), 0, scopeDim - 1);
-
-        atomicAdd(scopeBins[wy * scopeDim + wx], 1u);
+        int scopeDim = u_params.scopeDim;
+        if (scopeDim > 0) {
+            int wx = clamp(int((float(pos.x) / float(max(1, u_params.imageWidth))) * float(scopeDim)), 0, scopeDim - 1);
+            int wy = clamp(scopeDim - 1 - int(clamp(luma, 0.0, 1.0) * float(scopeDim - 1)), 0, scopeDim - 1);
+            atomicAdd(scopeBins[wy * scopeDim + wx], 1u);
+        }
         outPixels[idx] = px;
     }
     // 6. RGB Parade Mode (Separate R, G, B channels side-by-side)
     else if (u_params.scopeMode == SCOPE_MODE_RGB_PARADE) {
-        const int scopeDim = 256;
+        int scopeDim = u_params.scopeDim;
         int subDim = scopeDim / 3;
+        if (subDim <= 0) { outPixels[idx] = px; return; }
         int subCol = clamp(int((float(pos.x) / float(max(1, u_params.imageWidth))) * float(subDim)), 0, subDim - 1);
 
         int ry = clamp(scopeDim - 1 - int(clamp(px.r, 0.0, 1.0) * float(scopeDim - 1)), 0, scopeDim - 1);

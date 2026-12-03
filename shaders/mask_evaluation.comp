@@ -29,8 +29,10 @@ layout(push_constant) uniform MaskUniforms {
     int booleanOp;       // 4B (offset 12)
     int invert;          // 4B (offset 16)
     float opacity;       // 4B (offset 20)
+    int _pad0;           // 4B (offset 24) - explicit std430 alignment for vec4
+    int _pad1;           // 4B (offset 28)
 
-    // Packed parameter vectors (16B each, total 96B -> uniform size: 120B <= 128B)
+    // Packed parameter vectors (16B each, total 96B -> uniform size: 128B)
     vec4 p0; // Linear: start(xy), end(zw) | Radial: center(xy), radius(zw)
     vec4 p1; // Linear: feather(x), easing(y) | Radial: angle(x), feather(y) | Sobel: thresh(x), feather(y) | Poly: vertexCount(z), feather(w)
     vec4 p2; // Luma: range(xy), feather(zw)

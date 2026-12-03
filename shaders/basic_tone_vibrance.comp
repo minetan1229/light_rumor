@@ -200,11 +200,12 @@ float sampleToneCurve(float val) {
     return mix(toneCurveLUT[i0], toneCurveLUT[i1], f);
 }
 
-// Output transfer function
+// Output transfer function aligned with Common.h ColorSpace enum:
+// 0=LinearRec2020, 1=LinearSRGB, 2=ACEScg, 3=sRGB, 4=DisplayP3, 5=AdobeRGB
 vec3 applyOETF(vec3 linearC, int cs) {
-    if (cs == 0) return linearC; // Pure linear floating point
+    if (cs <= 2) return linearC; // Pure linear floating point
     vec3 res;
-    if (cs == 2) {
+    if (cs == 5) {
         // AdobeRGB: gamma 2.1992
         res = pow(max(linearC, vec3(0.0)), vec3(1.0 / 2.19921875));
     } else {
