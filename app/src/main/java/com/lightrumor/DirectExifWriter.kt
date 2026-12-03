@@ -52,32 +52,33 @@ object DirectExifWriter {
                 var exifToSave: ExifInterface? = null
 
                 if (item.filePath.isNotEmpty()) {
-                    val f = File(item.filePath)
-                    if (f.exists() && f.canWrite()) {
-                        exifToSave = ExifInterface(f.absolutePath)
+                    try {
+                        val f = File(item.filePath)
+                        if (f.exists() && f.canWrite()) {
+                            val fileExif = ExifInterface(f.absolutePath)
+                            applyMetadataToExif(fileExif, meta)
+                            fileExif.saveAttributes()
+                            fileSuccess = true
+                        }
+                    } catch (_: Throwable) {
+                        // File-path write failed (e.g., Scoped Storage); fall back to content:// FD below
                     }
                 }
 
                 // content:// URI の場合、ParcelFileDescriptor を "rw" で開いて直接 EXIF を上書き保存
-                if (exifToSave == null && item.uri.scheme == "content") {
+                if (!fileSuccess && item.uri.scheme == "content") {
                     try {
                         context.contentResolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                                 val fdExif = ExifInterface(pfd.fileDescriptor)
                                 applyMetadataToExif(fdExif, meta)
                                 fdExif.saveAttributes()
-                                return@withContext ExifSaveResult.SUCCESS_FILE
+                                fileSuccess = true
                             }
                         }
-                    } catch (e: Throwable) {
+                    } catch (_: Throwable) {
                         // content URI が読み取り専用の場合は XMP サイドカーのみ保存
                     }
-                }
-
-                if (exifToSave != null) {
-                    applyMetadataToExif(exifToSave, meta)
-                    exifToSave.saveAttributes()
-                    fileSuccess = true
                 }
             }
         } catch (e: Throwable) {
@@ -117,16 +118,21 @@ object DirectExifWriter {
 
     private fun applyMetadataToExif(exif: ExifInterface, meta: CullingItemMetadata) {
         // 1. 端末情報 (カメラ機種名・メーカー・レンズ名)
-        if (meta.cameraModel.isNotEmpty()) {
-            exif.setAttribute(ExifInterface.TAG_MODEL, meta.cameraModel)
+        val resolvedMake = meta.cameraMake.ifEmpty {
+            meta.cameraModel.split(" ").firstOrNull() ?: ""
         }
-        if (meta.cameraMake.isNotEmpty()) {
-            exif.setAttribute(ExifInterface.TAG_MAKE, meta.cameraMake)
-        } else if (meta.cameraModel.isNotEmpty()) {
-            val autoMake = meta.cameraModel.split(" ").firstOrNull() ?: ""
-            if (autoMake.isNotEmpty()) {
-                exif.setAttribute(ExifInterface.TAG_MAKE, autoMake)
+        if (resolvedMake.isNotEmpty()) {
+            exif.setAttribute(ExifInterface.TAG_MAKE, resolvedMake)
+        }
+        if (meta.cameraModel.isNotEmpty()) {
+            val cleanModel = if (resolvedMake.isNotEmpty() &&
+                meta.cameraModel.startsWith("$resolvedMake ", ignoreCase = true)
+            ) {
+                meta.cameraModel.substring(resolvedMake.length).trim()
+            } else {
+                meta.cameraModel
             }
+            exif.setAttribute(ExifInterface.TAG_MODEL, cleanModel.ifEmpty { meta.cameraModel })
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && meta.lensModel.isNotEmpty()) {
             exif.setAttribute(ExifInterface.TAG_LENS_MODEL, meta.lensModel)
@@ -162,12 +168,29 @@ object DirectExifWriter {
             }
         }
 
-        // 3. 撮影日時
+        // 3. 撮影日時 (EXIF 2.32: YYYY:MM:DD HH:MM:SS)
         if (meta.captureDate.isNotEmpty()) {
-            val formattedDate = meta.captureDate.replace("/", ":")
+            val formattedDate = normalizeExifDateTime(meta.captureDate)
             exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, formattedDate)
             exif.setAttribute(ExifInterface.TAG_DATETIME, formattedDate)
         }
+    }
+
+    internal fun normalizeExifDateTime(raw: String): String {
+        val trimmed = raw.trim().replace("T", " ").replace("-", ":").replace("/", ":")
+        val base = trimmed.substringBefore(".").substringBefore("Z").substringBefore("+").trim()
+        val parts = base.split(" ")
+        if (parts.size == 2) {
+            val datePart = parts[0]
+            val timeParts = parts[1].split(":")
+            val normalizedTime = when (timeParts.size) {
+                1 -> "${timeParts[0].padStart(2, '0')}:00:00"
+                2 -> "${timeParts[0].padStart(2, '0')}:${timeParts[1].padStart(2, '0')}:00"
+                else -> "${timeParts[0].padStart(2, '0')}:${timeParts[1].padStart(2, '0')}:${timeParts[2].padStart(2, '0')}"
+            }
+            return "$datePart $normalizedTime"
+        }
+        return base
     }
 
     private fun parseExposureTimeToSeconds(text: String): Double? {
