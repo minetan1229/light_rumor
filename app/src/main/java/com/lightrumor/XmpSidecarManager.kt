@@ -51,11 +51,11 @@ object XmpSidecarManager {
             fun extractTag(tag: String): String? {
                 val attrPattern = Regex("""\b$tag="([^"]*)"""")
                 val attrMatch = attrPattern.find(xml)
-                if (attrMatch != null) return attrMatch.groupValues[1]
+                if (attrMatch != null) return unescapeXml(attrMatch.groupValues[1])
 
                 val elemPattern = Regex("""<$tag>([^<]*)</$tag>""")
                 val elemMatch = elemPattern.find(xml)
-                if (elemMatch != null) return elemMatch.groupValues[1]
+                if (elemMatch != null) return unescapeXml(elemMatch.groupValues[1])
 
                 return null
             }
@@ -220,10 +220,10 @@ object XmpSidecarManager {
                 updates["aux:Lens"] = escapeXml(meta.lensModel)
             }
             if (modifiedFields.contains("fNumber") && meta.fNumber.isNotEmpty()) {
-                updates["exif:FNumber"] = meta.fNumber.removePrefix("f/")
+                updates["exif:FNumber"] = escapeXml(meta.fNumber.removePrefix("f/").trim())
             }
             if (modifiedFields.contains("exposureTime") && meta.exposureTime.isNotEmpty()) {
-                updates["exif:ExposureTime"] = meta.exposureTime.removeSuffix("s")
+                updates["exif:ExposureTime"] = escapeXml(meta.exposureTime.removeSuffix("s").trim())
             }
             if (modifiedFields.contains("isoSpeed") && meta.isoSpeed.isNotEmpty()) {
                 updates["exif:ISOSpeedRatings"] = meta.isoSpeed.replace(Regex("[^0-9]"), "")
@@ -287,19 +287,29 @@ object XmpSidecarManager {
                 if (existingXml.contains("<rdf:Description")) {
                     var mergedXml = existingXml
 
-                    // Ensure crs namespace is declared if any updates start with crs:
-                    if (updates.keys.any { it.startsWith("crs:") } &&
-                        !mergedXml.contains("xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"") &&
-                        !mergedXml.contains("xmlns:crs='http://ns.adobe.com/camera-raw-settings/1.0/'")) {
-                        val descRegex = Regex("""(<rdf:Description[^>]*?)(\s*(?:/>|>))""")
-                        val match = descRegex.find(mergedXml)
-                        if (match != null) {
-                            val prefix = match.groupValues[1]
-                            val suffix = match.groupValues[2]
-                            mergedXml = mergedXml.replaceRange(
-                                match.range,
-                                "$prefix\n   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"$suffix"
-                            )
+                    // Ensure all required namespaces for updated attributes are declared
+                    val requiredNamespaces = mapOf(
+                        "xmp:" to ("xmlns:xmp" to "http://ns.adobe.com/xap/1.0/"),
+                        "photoshop:" to ("xmlns:photoshop" to "http://ns.adobe.com/photoshop/1.0/"),
+                        "crs:" to ("xmlns:crs" to "http://ns.adobe.com/camera-raw-settings/1.0/"),
+                        "exif:" to ("xmlns:exif" to "http://ns.adobe.com/exif/1.0/"),
+                        "tiff:" to ("xmlns:tiff" to "http://ns.adobe.com/tiff/1.0/"),
+                        "aux:" to ("xmlns:aux" to "http://ns.adobe.com/exif/1.0/aux/")
+                    )
+                    for ((nsPrefix, nsDecl) in requiredNamespaces) {
+                        if (updates.keys.any { it.startsWith(nsPrefix) } &&
+                            !mergedXml.contains("${nsDecl.first}=\"${nsDecl.second}\"") &&
+                            !mergedXml.contains("${nsDecl.first}='${nsDecl.second}'")) {
+                            val descRegex = Regex("""(<rdf:Description[^>]*?)(\s*(?:/>|>))""")
+                            val match = descRegex.find(mergedXml)
+                            if (match != null) {
+                                val prefix = match.groupValues[1]
+                                val suffix = match.groupValues[2]
+                                mergedXml = mergedXml.replaceRange(
+                                    match.range,
+                                    "$prefix\n   ${nsDecl.first}=\"${nsDecl.second}\"$suffix"
+                                )
+                            }
                         }
                     }
 
@@ -307,9 +317,9 @@ object XmpSidecarManager {
                         val regexAttr = Regex("""\b$attr="[^"]*"""")
                         val regexElem = Regex("""<$attr>([^<]*)</$attr>""")
                         if (regexAttr.containsMatchIn(mergedXml)) {
-                            mergedXml = regexAttr.replace(mergedXml, "$attr=\"$value\"")
+                            mergedXml = regexAttr.replace(mergedXml) { "$attr=\"$value\"" }
                         } else if (regexElem.containsMatchIn(mergedXml)) {
-                            mergedXml = regexElem.replace(mergedXml, "<$attr>$value</$attr>")
+                            mergedXml = regexElem.replace(mergedXml) { "<$attr>$value</$attr>" }
                         } else {
                             // Insert before closing tag of rdf:Description
                             val descRegex = Regex("""(<rdf:Description[^>]*?)(\s*(?:/>|>))""")
@@ -321,7 +331,7 @@ object XmpSidecarManager {
                             }
                         }
                     }
-                    sidecar.writeText(mergedXml)
+                    writeAtomicText(sidecar, mergedXml)
                     return@withContext Result.success(true)
                 }
             }
@@ -348,13 +358,36 @@ object XmpSidecarManager {
                 append("<?xpacket end=\"w\"?>\n")
             }
 
-            sidecar.writeText(xmpPacket)
+            writeAtomicText(sidecar, xmpPacket)
             Result.success(true)
         } catch (e: Throwable) {
             e.printStackTrace()
             Result.failure(e)
         }
     }
+
+    private val writeLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    private fun writeAtomicText(target: File, content: String) {
+        val lock = writeLocks.computeIfAbsent(target.absolutePath) { Any() }
+        synchronized(lock) {
+            val parent = target.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            val tmp = File(parent, "${target.name}.${System.nanoTime()}.tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun unescapeXml(str: String): String = str
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 
     private fun escapeXml(str: String): String = str
         .replace("&", "&amp;")

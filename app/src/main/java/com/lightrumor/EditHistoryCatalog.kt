@@ -111,8 +111,12 @@ class EditHistoryCatalog(context: Context) {
             try {
                 val array = JSONArray(storeJson)
                 for (i in 0 until array.length()) {
-                    val entry = jsonToEntry(array.getJSONObject(i))
-                    map[entry.uri] = entry
+                    try {
+                        val entry = jsonToEntry(array.getJSONObject(i))
+                        map[entry.uri] = entry
+                    } catch (itemEx: Exception) {
+                        itemEx.printStackTrace()
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -244,8 +248,12 @@ class EditHistoryCatalog(context: Context) {
         try {
             val jsonArray = JSONArray(jsonStr)
             for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                list.add(jsonToEntry(obj))
+                try {
+                    val obj = jsonArray.getJSONObject(i)
+                    list.add(jsonToEntry(obj))
+                } catch (itemEx: Exception) {
+                    itemEx.printStackTrace()
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()

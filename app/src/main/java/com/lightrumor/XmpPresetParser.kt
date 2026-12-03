@@ -98,16 +98,20 @@ object XmpPresetParser {
         // Name tag or title (element format or attribute format)
         val titleMatch = Regex("<(crs:PresetName|dc:title|xmp:Name)[^>]*>([^<]+)</(crs:PresetName|dc:title|xmp:Name)>").find(xmpContent)
         val attrTitleMatch = Regex("""crs:PresetName="([^"]+)"""").find(xmpContent)
-        val name = titleMatch?.groupValues?.get(2)?.trim()
-            ?: attrTitleMatch?.groupValues?.get(1)?.trim()
-            ?: defaultName
+        val name = unescapeXml(
+            titleMatch?.groupValues?.get(2)?.trim()
+                ?: attrTitleMatch?.groupValues?.get(1)?.trim()
+                ?: defaultName
+        )
 
         // Category or Group
         val groupMatch = Regex("<(crs:Group|crs:Cluster)[^>]*>([^<]+)</(crs:Group|crs:Cluster)>").find(xmpContent)
         val attrGroupMatch = Regex("""crs:Group="([^"]+)"""").find(xmpContent)
-        val category = groupMatch?.groupValues?.get(2)?.trim()
-            ?: attrGroupMatch?.groupValues?.get(1)?.trim()
-            ?: "USER"
+        val category = unescapeXml(
+            groupMatch?.groupValues?.get(2)?.trim()
+                ?: attrGroupMatch?.groupValues?.get(1)?.trim()
+                ?: "USER"
+        )
 
         // Helper regex extractors
         fun extractFloat(attrName: String): Float? {
@@ -120,12 +124,13 @@ object XmpPresetParser {
         }
 
         fun extractBoolean(attrName: String): Boolean? {
-            val attrRegex = Regex("$attrName=\"(True|False|true|false)\"").find(xmpContent)
+            val attrRegex = Regex("$attrName=\"(True|False|true|false|1|0)\"").find(xmpContent)
             if (attrRegex != null) {
-                return attrRegex.groupValues[1].equals("true", ignoreCase = true)
+                val v = attrRegex.groupValues[1]
+                return v.equals("true", ignoreCase = true) || v == "1"
             }
-            val tagRegex = Regex("<$attrName>(True|False|true|false)</$attrName>").find(xmpContent)
-            return tagRegex?.groupValues?.get(1)?.equals("true", ignoreCase = true)
+            val tagRegex = Regex("<$attrName>(True|False|true|false|1|0)</$attrName>").find(xmpContent)
+            return tagRegex?.groupValues?.get(1)?.let { it.equals("true", ignoreCase = true) || it == "1" }
         }
 
         fun extractInt(attrName: String): Int? {
@@ -140,10 +145,10 @@ object XmpPresetParser {
         fun extractString(attrName: String): String? {
             val attrRegex = Regex("$attrName=\"([^\"]+)\"").find(xmpContent)
             if (attrRegex != null) {
-                return attrRegex.groupValues[1]
+                return unescapeXml(attrRegex.groupValues[1])
             }
             val tagRegex = Regex("<$attrName>([^<]+)</$attrName>").find(xmpContent)
-            return tagRegex?.groupValues?.get(1)
+            return tagRegex?.groupValues?.get(1)?.let { unescapeXml(it) }
         }
 
         // Basic development adjustments
@@ -210,13 +215,21 @@ object XmpPresetParser {
         extractFloat("crs:BlueHue")?.let { params.primaryBlue.hueShift = it }
         extractFloat("crs:BlueSaturation")?.let { params.primaryBlue.saturationShift = it }
 
-        // Lens Correction
+        // Lens Correction (support both light_rumor and standard Adobe ACR tags)
         extractBoolean("crs:LensProfileEnable")?.let { params.lensCorrection.enableProfileCorrection = it }
-        extractFloat("crs:DistortionCorrection")?.let { params.lensCorrection.distortionCorrection = it }
-        extractFloat("crs:VignettingCorrection")?.let { params.lensCorrection.vignettingCorrection = it }
+        (extractFloat("crs:DistortionCorrection") ?: extractFloat("crs:LensManualDistortionAmount"))?.let {
+            params.lensCorrection.distortionCorrection = it
+        }
+        (extractFloat("crs:VignettingCorrection") ?: extractFloat("crs:VignetteAmount"))?.let {
+            params.lensCorrection.vignettingCorrection = it
+        }
         extractFloat("crs:ChromaticAberration")?.let { params.lensCorrection.chromaticAberration = it }
-        extractFloat("crs:DefringePurple")?.let { params.lensCorrection.defringePurple = it }
-        extractFloat("crs:DefringeGreen")?.let { params.lensCorrection.defringeGreen = it }
+        (extractFloat("crs:DefringePurple") ?: extractFloat("crs:DefringePurpleAmount"))?.let {
+            params.lensCorrection.defringePurple = it
+        }
+        (extractFloat("crs:DefringeGreen") ?: extractFloat("crs:DefringeGreenAmount"))?.let {
+            params.lensCorrection.defringeGreen = it
+        }
 
         // Geometry / Crop
         extractFloat("crs:CropLeft")?.let { params.geometry.cropX = it }
@@ -351,6 +364,13 @@ object XmpPresetParser {
      * Built-in professional preset library.
      */
     fun getBuiltinPresets(): List<XmpPreset> = BuiltInPresets.getBuiltinPresets()
+
+    private fun unescapeXml(str: String): String = str
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 
     private fun escapeXml(str: String): String = str
         .replace("&", "&amp;")

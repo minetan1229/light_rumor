@@ -134,18 +134,22 @@ class ExportService : Service() {
                 if (inputPath.isNotEmpty() && outputPath.isNotEmpty()) {
                     acquireWakeLock()
                     executeExport(inputPath, outputPath, params, masks, customConfig, startId)
-                } else {
+                } else if (activeTasks.get() <= 0) {
                     stopForegroundCompat()
-                    stopSelf(startId)
+                    stopSelfResult(startId)
                 }
             }
             ACTION_CANCEL_EXPORT -> {
-                stopForegroundCompat()
-                stopSelf(startId)
+                if (activeTasks.get() <= 0) {
+                    stopForegroundCompat()
+                    stopSelfResult(startId)
+                }
             }
             else -> {
-                stopForegroundCompat()
-                stopSelf(startId)
+                if (activeTasks.get() <= 0) {
+                    stopForegroundCompat()
+                    stopSelfResult(startId)
+                }
             }
         }
         return START_NOT_STICKY
@@ -307,10 +311,16 @@ class ExportService : Service() {
                 if (activeTasks.decrementAndGet() <= 0) {
                     releaseWakeLock()
                     stopForegroundCompat()
-                    stopSelf()
+                    stopSelfResult(startId)
                 }
             }
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseWakeLock()
+        stopForegroundCompat()
+        stopSelf(startId)
     }
 
     private fun stopForegroundCompat() {
