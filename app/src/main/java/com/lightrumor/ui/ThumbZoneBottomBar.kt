@@ -827,7 +827,8 @@ private fun ExifStudioEditor(
  * 現在のビットマップの縮小版に各カラープロファイルを適用したリアル写真サムネイルリスト
  */
 private fun createLiveProfileItems(sourceBitmap: Bitmap?): List<PhotoThumbnailItem> {
-    val mini = sourceBitmap?.let { bmp ->
+    val safeSrc = sourceBitmap?.takeIf { !it.isRecycled }
+    val mini = safeSrc?.let { bmp ->
         try {
             val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
             val targetH = 64
@@ -845,7 +846,7 @@ private fun createLiveProfileItems(sourceBitmap: Bitmap?): List<PhotoThumbnailIt
             PhotoThumbnailItem("monochrome", "モノクロ HC", "深い階調", mini?.let { applyProfileToBitmap(it, "monochrome", true) } ?: PhotoThumbnailPresets.generateProfileSample(0.7f, 0.7f, 0.7f))
         )
     } finally {
-        mini?.recycle()
+        if (mini != null && mini != safeSrc && !mini.isRecycled) mini.recycle()
     }
 }
 
@@ -853,7 +854,8 @@ private fun createLiveProfileItems(sourceBitmap: Bitmap?): List<PhotoThumbnailIt
  * 現在のビットマップの縮小版に各白黒光学フィルターを適用したリアル写真サムネイルリスト
  */
 private fun createLiveFilterItems(sourceBitmap: Bitmap?): List<PhotoThumbnailItem> {
-    val mini = sourceBitmap?.let { bmp ->
+    val safeSrc = sourceBitmap?.takeIf { !it.isRecycled }
+    val mini = safeSrc?.let { bmp ->
         try {
             val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
             val targetH = 64
@@ -864,19 +866,20 @@ private fun createLiveFilterItems(sourceBitmap: Bitmap?): List<PhotoThumbnailIte
 
     try {
         return listOf(
-            PhotoThumbnailItem("std", "通常パンクロ", "標準モノクロ", mini?.let { applyFilterToBitmap(it, listOf(0.299f, 0.587f, 0.114f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[0].sampleBitmap),
-            PhotoThumbnailItem("red25a", "赤 25A", "高コントラスト空", mini?.let { applyFilterToBitmap(it, listOf(0.70f, 0.20f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[1].sampleBitmap),
-            PhotoThumbnailItem("orange_o2", "オレンジ", "ドラマチック雲", mini?.let { applyFilterToBitmap(it, listOf(0.55f, 0.35f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[2].sampleBitmap),
-            PhotoThumbnailItem("yellow_y2", "イエロー", "自然な風景", mini?.let { applyFilterToBitmap(it, listOf(0.40f, 0.50f, 0.10f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[3].sampleBitmap),
-            PhotoThumbnailItem("green_x0", "グリーン", "豊かな木々/肌", mini?.let { applyFilterToBitmap(it, listOf(0.15f, 0.70f, 0.15f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[4].sampleBitmap),
-            PhotoThumbnailItem("ir720", "IR 720nm", "白銀ウッド効果", mini?.let { applyFilterToBitmap(it, listOf(0.85f, 0.10f, 0.05f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[5].sampleBitmap)
+            PhotoThumbnailItem("std", "通常パンクロ", "標準モノクロ", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.18f, 0.24f, 0.22f, 0.18f, 0.08f, 0.04f, 0.03f, 0.03f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[0].sampleBitmap),
+            PhotoThumbnailItem("red25a", "赤 25A", "高コントラスト空", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.60f, 0.30f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[1].sampleBitmap),
+            PhotoThumbnailItem("orange_o2", "オレンジ", "ドラマチック雲", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.45f, 0.35f, 0.20f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[2].sampleBitmap),
+            PhotoThumbnailItem("yellow_y2", "イエロー", "自然な風景", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.30f, 0.35f, 0.25f, 0.10f, 0.0f, 0.0f, 0.0f, 0.0f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[3].sampleBitmap),
+            PhotoThumbnailItem("green_x0", "グリーン", "豊かな木々/肌", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.05f, 0.15f, 0.25f, 0.45f, 0.10f, 0.0f, 0.0f, 0.0f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[4].sampleBitmap),
+            PhotoThumbnailItem("ir720", "IR 720nm", "白銀ウッド効果", mini?.let { applyFilterToBitmap(it, floatArrayOf(0.35f, 0.25f, 0.20f, 0.55f, -0.15f, -0.30f, -0.10f, 0.20f)) } ?: PhotoThumbnailPresets.createOpticalFilterItems()[5].sampleBitmap)
         )
     } finally {
-        mini?.recycle()
+        if (mini != null && mini != safeSrc && !mini.isRecycled) mini.recycle()
     }
 }
 
-private fun applyProfileToBitmap(src: Bitmap, profileId: String, isMono: Boolean): Bitmap {
+private fun applyProfileToBitmap(src: Bitmap, profileId: String, isMono: Boolean): Bitmap? {
+    if (src.isRecycled) return null
     return try {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
@@ -887,22 +890,22 @@ private fun applyProfileToBitmap(src: Bitmap, profileId: String, isMono: Boolean
         canvas.drawBitmap(src, 0f, 0f, paint)
         out
     } catch (_: Throwable) {
-        src
+        null
     }
 }
 
-private fun applyFilterToBitmap(src: Bitmap, weights: List<Float>): Bitmap {
+private fun applyFilterToBitmap(src: Bitmap, eightWeights: FloatArray): Bitmap? {
+    if (src.isRecycled) return null
     return try {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
         val paint = Paint()
-        val eightWeights = FloatArray(8) { idx -> weights.getOrElse(idx) { 0.125f } }
         val dummyParams = DevelopmentParams(isMonochrome = true, monochromeWeights = eightWeights)
         val cm = buildPhotoDevelopColorMatrix(dummyParams)
         paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm.values)
         canvas.drawBitmap(src, 0f, 0f, paint)
         out
     } catch (_: Throwable) {
-        src
+        null
     }
 }

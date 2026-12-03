@@ -385,7 +385,7 @@ fun ColorMixerScreen(
                                     .border(1.dp, colors.borderSubtle, LightRumorShapes.Panel)
                                     .clickable {
                                         hapticManager?.performZeroSnap()
-                                        val updated = params.hslBands.copyOf()
+                                        val updated = safeCopyHslBands(params.hslBands)
                                         updated[selectedBandIndex] = HSLBandAdjust()
                                         onParamsChange(params.copy(hslBands = updated))
                                         onParamsChangeFinished?.invoke()
@@ -406,7 +406,7 @@ fun ColorMixerScreen(
                         label = "${currentVisual.info.name} 色相",
                         value = currentBand.hueShift,
                         onValueChange = { newVal ->
-                            val updated = params.hslBands.copyOf()
+                            val updated = safeCopyHslBands(params.hslBands)
                             updated[selectedBandIndex] = updated[selectedBandIndex].copy(hueShift = newVal)
                             onParamsChange(params.copy(hslBands = updated))
                         },
@@ -425,7 +425,7 @@ fun ColorMixerScreen(
                         label = "${currentVisual.info.name} 彩度",
                         value = currentBand.saturation,
                         onValueChange = { newVal ->
-                            val updated = params.hslBands.copyOf()
+                            val updated = safeCopyHslBands(params.hslBands)
                             updated[selectedBandIndex] = updated[selectedBandIndex].copy(saturation = newVal)
                             onParamsChange(params.copy(hslBands = updated))
                         },
@@ -444,7 +444,7 @@ fun ColorMixerScreen(
                         label = "${currentVisual.info.name} 輝度",
                         value = currentBand.luminance,
                         onValueChange = { newVal ->
-                            val updated = params.hslBands.copyOf()
+                            val updated = safeCopyHslBands(params.hslBands)
                             updated[selectedBandIndex] = updated[selectedBandIndex].copy(luminance = newVal)
                             onParamsChange(params.copy(hslBands = updated))
                         },
@@ -468,7 +468,7 @@ fun ColorMixerScreen(
                             label = "${b.name} 色相",
                             value = band.hueShift,
                             onValueChange = { newVal ->
-                                val updated = params.hslBands.copyOf()
+                                val updated = safeCopyHslBands(params.hslBands)
                                 updated[b.index] = updated[b.index].copy(hueShift = newVal)
                                 onParamsChange(params.copy(hslBands = updated))
                             },
@@ -493,7 +493,7 @@ fun ColorMixerScreen(
                             label = "${b.name} 彩度",
                             value = band.saturation,
                             onValueChange = { newVal ->
-                                val updated = params.hslBands.copyOf()
+                                val updated = safeCopyHslBands(params.hslBands)
                                 updated[b.index] = updated[b.index].copy(saturation = newVal)
                                 onParamsChange(params.copy(hslBands = updated))
                             },
@@ -518,7 +518,7 @@ fun ColorMixerScreen(
                             label = "${b.name} 輝度",
                             value = band.luminance,
                             onValueChange = { newVal ->
-                                val updated = params.hslBands.copyOf()
+                                val updated = safeCopyHslBands(params.hslBands)
                                 updated[b.index] = updated[b.index].copy(luminance = newVal)
                                 onParamsChange(params.copy(hslBands = updated))
                             },
@@ -725,3 +725,7 @@ fun ColorMixerScreen(
         }
     }
 }
+
+
+internal fun safeCopyHslBands(source: Array<HSLBandAdjust>): Array<HSLBandAdjust> =
+    Array(8) { idx -> source.getOrElse(idx) { HSLBandAdjust() } }

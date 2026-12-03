@@ -80,7 +80,7 @@ fun PhotoThumbnailSelector(
                         .clip(RoundedCornerShape(2.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (item.sampleBitmap != null) {
+                    if (item.sampleBitmap != null && !item.sampleBitmap.isRecycled) {
                         Image(
                             bitmap = item.sampleBitmap.asImageBitmap(),
                             contentDescription = item.title,
