@@ -156,8 +156,9 @@ void main() {
             filteredWeight += w * weightB;
         }
 
-        // Default neutral panchromatic gain: average weight ~0.125
-        float filterGain = (totalWeight > 1e-5) ? (filteredWeight / totalWeight) * 8.0 : 1.0;
+        // Preserve neutral gray luminance by blending filterGain with 1.0 via saturation
+        float rawGain = (totalWeight > 1e-5) ? (filteredWeight / totalWeight) * 8.0 : 1.0;
+        float filterGain = mix(1.0, rawGain, clamp(hsl.y, 0.0, 1.0));
         float monoVal = max(0.0, lum * filterGain);
         vec3 monoCol = vec3(monoVal);
 

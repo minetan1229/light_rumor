@@ -48,7 +48,8 @@ float rgbToLuma(vec3 c) {
 
 void main() {
     ivec2 pixelCoord = ivec2(gl_GlobalInvocationID.xy);
-    if (pixelCoord.x >= params.imageWidth || pixelCoord.y >= params.imageHeight) {
+    if (pixelCoord.x >= params.imageWidth || pixelCoord.y >= params.imageHeight ||
+        params.waveWidth <= 0 || params.waveHeight <= 0) {
         return;
     }
 
@@ -80,6 +81,7 @@ void main() {
     else if (params.mode == 1) {
         // Mode 1: RGB Parade (Screen split horizontally into 3 partitions: Red, Green, Blue)
         int subW = W / 3;
+        if (subW <= 0) return;
         int subCol = clamp(int((float(pixelCoord.x) / float(max(1, params.imageWidth))) * float(subW)), 0, subW - 1);
         
         int colR = subCol;
@@ -93,6 +95,7 @@ void main() {
     else if (params.mode == 2) {
         // Mode 2: Classical Frequency Histogram
         // Bins are mapped to horizontal X [0, 255]
+        if (W * H < 256) return;
         int binR = clamp(int(c.r * 255.0), 0, 255);
         int binG = clamp(int(c.g * 255.0), 0, 255);
         int binB = clamp(int(c.b * 255.0), 0, 255);
