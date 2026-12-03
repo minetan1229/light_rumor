@@ -412,37 +412,55 @@ void ExportPipeline::processTileLinear(const std::vector<FloatRGBA>& inPaddedTil
                     filteredWeight += w * params.monochromeWeights[b];
                 }
             }
-            float filterGain = (totalWeight > 1e-5f) ? (filteredWeight / totalWeight) * 8.0f : 1.0f;
+            float rawGain = (totalWeight > 1e-5f) ? (filteredWeight / totalWeight) * 8.0f : 1.0f;
+            float satWeight = std::clamp(s, 0.0f, 1.0f);
+            float filterGain = 1.0f + (rawGain - 1.0f) * satWeight;
             float gray = (0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b) * filterGain;
             gray = std::max(0.0f, gray);
             p.r = gray;
             p.g = gray;
             p.b = gray;
         } else {
-            float h, s, l;
-            rgbToHsl(p.r, p.g, p.b, h, s, l);
-
-            if (s > 1e-4f) {
-                float deltaH = 0.0f, deltaS = 0.0f, deltaL = 0.0f;
-                float sumW = 0.0f;
-                for (int b = 0; b < 8; ++b) {
-                    float dist = angularDistance(h, bandCenters[b]);
-                    if (dist < 45.0f) {
-                        float w = std::cos(dist * (3.14159265f / 90.0f));
-                        sumW += w;
-                        deltaH += w * params.hslBands[b].hueShift;
-                        deltaS += w * params.hslBands[b].saturation;
-                        deltaL += w * params.hslBands[b].luminance;
-                    }
+            bool hasHslAdj = false;
+            for (int b = 0; b < 8; ++b) {
+                if (std::abs(params.hslBands[b].hueShift) > 1e-4f ||
+                    std::abs(params.hslBands[b].saturation) > 1e-4f ||
+                    std::abs(params.hslBands[b].luminance) > 1e-4f) {
+                    hasHslAdj = true;
+                    break;
                 }
-                if (sumW > 1e-5f) {
-                    deltaH /= sumW;
-                    deltaS /= sumW;
-                    deltaL /= sumW;
-                    h = std::fmod(std::fmod(h + deltaH, 360.0f) + 360.0f, 360.0f);
-                    s = std::clamp(s * (1.0f + deltaS * 0.01f), 0.0f, 1.0f);
-                    l = std::clamp(l * (1.0f + deltaL * 0.01f), 0.0f, 1.0f);
-                    hslToRgb(h, s, l, p.r, p.g, p.b);
+            }
+            float hdrScale = std::max(1.0f, std::max({p.r, p.g, p.b}));
+            float nr = p.r / hdrScale, ng = p.g / hdrScale, nb = p.b / hdrScale;
+            float h, s, l;
+            rgbToHsl(nr, ng, nb, h, s, l);
+            if (hasHslAdj) {
+
+                if (s > 1e-4f) {
+                    float deltaH = 0.0f, deltaS = 0.0f, deltaL = 0.0f;
+                    float sumW = 0.0f;
+                    for (int b = 0; b < 8; ++b) {
+                        float dist = angularDistance(h, bandCenters[b]);
+                        if (dist < 45.0f) {
+                            float w = std::cos(dist * (3.14159265f / 90.0f));
+                            sumW += w;
+                            deltaH += w * params.hslBands[b].hueShift;
+                            deltaS += w * params.hslBands[b].saturation;
+                            deltaL += w * params.hslBands[b].luminance;
+                        }
+                    }
+                    if (sumW > 1e-5f) {
+                        deltaH /= sumW;
+                        deltaS /= sumW;
+                        deltaL /= sumW;
+                        h = std::fmod(std::fmod(h + deltaH, 360.0f) + 360.0f, 360.0f);
+                        s = std::clamp(s * (1.0f + deltaS * 0.01f), 0.0f, 1.0f);
+                        l = std::clamp(l * (1.0f + deltaL * 0.01f), 0.0f, 1.0f);
+                        hslToRgb(h, s, l, nr, ng, nb);
+                        p.r = nr * hdrScale;
+                        p.g = ng * hdrScale;
+                        p.b = nb * hdrScale;
+                    }
                 }
             }
 

@@ -503,13 +503,13 @@ void MaskEngine::applyLocalAdjustments(std::vector<FloatRGBA>& pixels,
         p.g *= pixelExpGain;
         p.b *= pixelExpGain;
 
-        // 2. White Balance Shift (Kelvin & Tint)
+        // 2. White Balance Shift (Kelvin & Tint): positive kelvinOffset warms (+R, -B)
         if (std::abs(adj.kelvinOffset) > 1.0f || std::abs(adj.tintOffset) > 0.01f) {
-            float kShift = (adj.kelvinOffset / 5000.0f) * w;
-            float tShift = (adj.tintOffset * 0.005f) * w;
-            p.r *= (1.0f - kShift);
-            p.b *= (1.0f + kShift);
-            p.g *= (1.0f - tShift);
+            float kShift = std::clamp((adj.kelvinOffset / 5000.0f) * w, -0.8f, 0.8f);
+            float tShift = std::clamp((adj.tintOffset * 0.005f) * w, -0.8f, 0.8f);
+            p.r *= std::max(0.05f, 1.0f + kShift);
+            p.b *= std::max(0.05f, 1.0f - kShift);
+            p.g *= std::max(0.05f, 1.0f - tShift);
         }
 
         // 3. Contrast adjustment around 0.18 middle gray
@@ -520,13 +520,19 @@ void MaskEngine::applyLocalAdjustments(std::vector<FloatRGBA>& pixels,
             p.b = std::pow(std::max(0.0f, p.b / 0.18f), effContrast) * 0.18f;
         }
 
-        // 4. Highlights recovery & Shadow lift
+        // 4. Highlights recovery (< 0 compresses, > 0 boosts) & Shadow lift
         if (std::abs(adj.highlights) > 1e-4f) {
             float maxC = std::max({p.r, p.g, p.b});
             if (maxC > 0.75f) {
                 float excess = maxC - 0.75f;
-                float denom = std::max(0.01f, 1.0f + excess * std::abs(adj.highlights * 0.008f * w));
-                float comp = 0.75f + excess / denom;
+                float comp = maxC;
+                if (adj.highlights < 0.0f) {
+                    float denom = std::max(0.01f, 1.0f + excess * (-adj.highlights * 0.008f * w));
+                    comp = 0.75f + excess / denom;
+                } else {
+                    float boost = 1.0f + (adj.highlights * 0.004f * w);
+                    comp = 0.75f + excess * boost;
+                }
                 p.r *= (comp / maxC);
                 p.g *= (comp / maxC);
                 p.b *= (comp / maxC);
@@ -556,10 +562,10 @@ void MaskEngine::applyLocalAdjustments(std::vector<FloatRGBA>& pixels,
             p.b = lum + (p.b - lum) * satScale;
         }
 
-        // 7. Clarity
+        // 7. Clarity (clamp lum to [0, 1] so HDR pixels never produce negative gain)
         if (std::abs(adj.clarity) > 1e-4f) {
-            float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
-            float midGain = 1.0f + (adj.clarity * 0.003f * w) * (1.0f - std::abs(lum - 0.5f) * 2.0f);
+            float lum = std::clamp(0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b, 0.0f, 1.0f);
+            float midGain = std::max(0.0f, 1.0f + (adj.clarity * 0.003f * w) * (1.0f - std::abs(lum - 0.5f) * 2.0f));
             p.r *= midGain;
             p.g *= midGain;
             p.b *= midGain;

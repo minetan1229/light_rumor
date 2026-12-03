@@ -13,6 +13,7 @@
 #include "light_rumor/SoftProofingEngine.h"
 #include "light_rumor/MaskEngine.h"
 #include "light_rumor/LensfunIntegration.h"
+#include "light_rumor/ExportPipeline.h"
 
 #define REG_ASSERT(cond, msg) do { if (!(cond)) { std::cerr << "[FAIL] " << msg << " (" << __FILE__ << ":" << __LINE__ << ")\n"; return 1; } } while (0)
 
@@ -86,6 +87,58 @@ int main() {
         LensfunIntegration::applyDefringe(nullptr, nullptr, 10, 10, 50.0f, 50.0f);
     }
 
-    std::cout << "[PASS] Plan 1 cpp-core safety & IO regression tests passed.\n";
+
+    // 5. P1-3: ExportPipeline neutral gray monochrome preservation & HDR passthrough
+    {
+        std::vector<FloatRGBA> src = {
+            FloatRGBA(0.18f, 0.18f, 0.18f, 1.0f),
+            FloatRGBA(2.0f, 1.2f, 0.8f, 1.0f)
+        };
+        std::vector<FloatRGBA> out;
+        DevelopmentParams monoParams;
+        monoParams.isMonochrome = true;
+        ExportPipeline::processTileLinear(src, 2, 1, 2, 1, 0, monoParams, out);
+        REG_ASSERT(std::fabs(out[0].r - 0.18f) < 0.01f, "Neutral gray monochrome luminance must be preserved");
+
+        DevelopmentParams defaultParams;
+        ExportPipeline::processTileLinear(src, 2, 1, 2, 1, 0, defaultParams, out);
+        REG_ASSERT(out[1].r > 1.5f, "Default develop must preserve HDR linear values > 1.0");
+    }
+
+    // 6. P1-4: Unknown lens must return false instead of silently applying Sony 24-70mm
+    {
+        LensfunIntegration lf;
+        lf.init();
+        ExifMetadata unknownExif;
+        unknownExif.make = "UnknownOptics";
+        unknownExif.lensModel = "Completely Unknown Vintage Lens 58mm";
+        unknownExif.focalLength = 58.0;
+        LensProfile prof;
+        REG_ASSERT(!lf.findProfile(unknownExif, prof), "Unknown lens must not match fallback profile");
+    }
+
+    // 7. P1-5: MaskEngine local WB (+ warms), Highlights (+ boosts), Clarity HDR non-negative
+    {
+        std::vector<FloatRGBA> px = { FloatRGBA(0.5f, 0.5f, 0.5f, 1.0f) };
+        std::vector<float> mask = { 1.0f };
+        LocalAdjustmentParams warm;
+        warm.kelvinOffset = 1000.0f;
+        MaskEngine::applyLocalAdjustments(px, 1, 1, mask, warm);
+        REG_ASSERT(px[0].r > 0.5f && px[0].b < 0.5f, "Positive local kelvinOffset must warm (+R, -B)");
+
+        std::vector<FloatRGBA> hiPx = { FloatRGBA(1.2f, 1.2f, 1.2f, 1.0f) };
+        LocalAdjustmentParams hiBoost;
+        hiBoost.highlights = 50.0f;
+        MaskEngine::applyLocalAdjustments(hiPx, 1, 1, mask, hiBoost);
+        REG_ASSERT(hiPx[0].r > 1.2f, "Positive local highlights must boost, not compress");
+
+        std::vector<FloatRGBA> hdrPx = { FloatRGBA(3.0f, 3.0f, 3.0f, 1.0f) };
+        LocalAdjustmentParams clarityAdj;
+        clarityAdj.clarity = 100.0f;
+        MaskEngine::applyLocalAdjustments(hdrPx, 1, 1, mask, clarityAdj);
+        REG_ASSERT(hdrPx[0].r >= 0.0f, "Local clarity must never produce negative HDR RGB");
+    }
+
+    std::cout << "[PASS] Plan 1 & Plan 2 cpp-core regression tests passed.\n";
     return 0;
 }
