@@ -187,6 +187,7 @@ void MaskEngine::rasterizeBrushStrokes(const std::vector<BrushStrokePoint>& stro
                                        std::vector<float>& outMask,
                                        int32_t offsetX, int32_t offsetY,
                                        int32_t fullWidth, int32_t fullHeight) {
+    if (width <= 0 || height <= 0) { outMask.clear(); return; }
     if (outMask.size() != static_cast<size_t>(width) * height) {
         outMask.assign(static_cast<size_t>(width) * height, 0.0f);
     }
@@ -292,6 +293,10 @@ void MaskEngine::computeSobelEdgeMask(const std::vector<FloatRGBA>& pixels,
                                       int32_t width, int32_t height,
                                       float threshold, float feather, bool invert,
                                       std::vector<float>& outMask) {
+    if (width <= 0 || height <= 0 || frame.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) {
+        outMask.clear();
+        return;
+    }
     outMask.resize(static_cast<size_t>(width) * height);
     float f = std::max(1e-4f, feather);
 
@@ -337,7 +342,8 @@ void MaskEngine::evaluateSingleMask(const MaskLayer& layer,
                                     std::vector<float>& outMask,
                                     int32_t offsetX, int32_t offsetY,
                                     int32_t fullWidth, int32_t fullHeight) {
-    size_t total = static_cast<size_t>(width) * height;
+    if (width <= 0 || height <= 0) { outMask.clear(); return; }
+    size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
     outMask.resize(total);
 
     int32_t fullW = (fullWidth > 0) ? fullWidth : width;
@@ -428,7 +434,8 @@ void MaskEngine::evaluateCompositeMask(const std::vector<MaskLayer>& layers,
                                        std::vector<float>& outCompositeMask,
                                        int32_t offsetX, int32_t offsetY,
                                        int32_t fullWidth, int32_t fullHeight) {
-    size_t total = static_cast<size_t>(width) * height;
+    if (width <= 0 || height <= 0) { outCompositeMask.clear(); return; }
+    size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
     outCompositeMask.assign(total, 0.0f);
 
     bool firstLayer = true;

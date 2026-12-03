@@ -444,7 +444,8 @@ public:
 
     void flush() {
         if (bitCount > 0) {
-            uint8_t byte = static_cast<uint8_t>((bitBuffer << (8 - bitCount)) & 0xFF);
+            uint8_t padMask = static_cast<uint8_t>((1u << (8 - bitCount)) - 1u);
+            uint8_t byte = static_cast<uint8_t>(((bitBuffer << (8 - bitCount)) | padMask) & 0xFF);
             stream.push_back(byte);
             if (byte == 0xFF) {
                 stream.push_back(0x00);
@@ -535,8 +536,9 @@ void encodeBlock(JpegBitWriter& writer,
                  const HuffmanCode* dcTable,
                  const HuffmanCode* acTable) {
     // DC encoding
-    int16_t diff = block[0] - prevDC;
-    prevDC = block[0];
+    int16_t clampedDC = std::clamp<int16_t>(block[0], -2047, 2047);
+    int16_t diff = std::clamp<int16_t>(static_cast<int16_t>(clampedDC - prevDC), -2047, 2047);
+    prevDC = static_cast<int16_t>(prevDC + diff);
 
     uint32_t valCode;
     int valBits;
@@ -549,7 +551,7 @@ void encodeBlock(JpegBitWriter& writer,
     // AC encoding (zig-zag 1..63)
     int r = 0;
     for (int k = 1; k < 64; ++k) {
-        int16_t ac = block[zigzag[k]];
+        int16_t ac = std::clamp<int16_t>(block[zigzag[k]], -1023, 1023);
         if (ac == 0) {
             r++;
         } else {
@@ -888,7 +890,12 @@ bool ImageWriter::writeTIFF16(const std::string& filePath,
     addLong(ifd0, 0x0111, 0);                             // StripOffsets (filled later)
     addShort(ifd0, 0x0115, 3);                            // SamplesPerPixel = 3
     addLong(ifd0, 0x0116, static_cast<uint32_t>(height)); // RowsPerStrip = full image
-    uint32_t pixelByteCount = static_cast<uint32_t>(width) * height * 3 * sizeof(uint16_t);
+    uint64_t pixelByteCount64 = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 3ull * sizeof(uint16_t);
+    if (pixelByteCount64 > 0xFFFFFF00ull) {
+        std::cerr << "[ImageWriter] TIFF16 image exceeds 4GB standard TIFF limit." << std::endl;
+        return false;
+    }
+    uint32_t pixelByteCount = static_cast<uint32_t>(pixelByteCount64);
     addLong(ifd0, 0x0117, pixelByteCount);                // StripByteCounts
     addShort(ifd0, 0x011C, 1);                            // PlanarConfiguration = 1 (Chunky)
 
@@ -1069,7 +1076,12 @@ bool ImageWriter::writeLinearDNG(const std::string& filePath,
     addLong(ifd0, 0x0111, 0);
     addShort(ifd0, 0x0115, 3);
     addLong(ifd0, 0x0116, static_cast<uint32_t>(height));
-    uint32_t pixelByteCount = static_cast<uint32_t>(width) * height * 3 * sizeof(uint16_t);
+    uint64_t pixelByteCount64 = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 3ull * sizeof(uint16_t);
+    if (pixelByteCount64 > 0xFFFFFF00ull) {
+        std::cerr << "[ImageWriter] Linear DNG image exceeds 4GB standard TIFF limit." << std::endl;
+        return false;
+    }
+    uint32_t pixelByteCount = static_cast<uint32_t>(pixelByteCount64);
     addLong(ifd0, 0x0117, pixelByteCount);
     addShort(ifd0, 0x011C, 1);
 
@@ -1239,7 +1251,12 @@ bool ImageWriter::writeTIFF8(const std::string& filePath,
     addLong(ifd0, 0x0111, 0); // StripOffsets
     addShort(ifd0, 0x0115, 3);
     addLong(ifd0, 0x0116, static_cast<uint32_t>(height));
-    uint32_t pixelByteCount = static_cast<uint32_t>(width) * height * 3;
+    uint64_t pixelByteCount64 = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 3ull;
+    if (pixelByteCount64 > 0xFFFFFF00ull) {
+        std::cerr << "[ImageWriter] TIFF8 image exceeds 4GB standard TIFF limit." << std::endl;
+        return false;
+    }
+    uint32_t pixelByteCount = static_cast<uint32_t>(pixelByteCount64);
     addLong(ifd0, 0x0117, pixelByteCount);
     addShort(ifd0, 0x011C, 1);
 
@@ -1633,69 +1650,14 @@ bool ImageWriter::writeWebP(const std::string& filePath,
     WebPFree(webpOutput);
     return ok;
 #else
-    // Fallback: write valid RIFF/WEBP container
-    std::vector<uint8_t> webp;
-    writeU16LE(webp, 0x4952); // 'RI'
-    writeU16LE(webp, 0x4646); // 'FF'
-    writeU32LE(webp, 0); // Placeholder
-    writeU16LE(webp, 0x4557); // 'WE'
-    writeU16LE(webp, 0x5042); // 'BP'
-
-    // VP8X Chunk
-    writeU16LE(webp, 0x5056); // 'VP'
-    writeU16LE(webp, 0x5838); // '8X'
-    writeU32LE(webp, 10);
-    uint32_t flags = (metadata != nullptr) ? (1 << 3) : 0;
-    writeU32LE(webp, flags);
-    uint32_t cW = static_cast<uint32_t>(width - 1);
-    uint32_t cH = static_cast<uint32_t>(height - 1);
-    webp.push_back(static_cast<uint8_t>(cW & 0xFF));
-    webp.push_back(static_cast<uint8_t>((cW >> 8) & 0xFF));
-    webp.push_back(static_cast<uint8_t>((cW >> 16) & 0xFF));
-    webp.push_back(static_cast<uint8_t>(cH & 0xFF));
-    webp.push_back(static_cast<uint8_t>((cH >> 8) & 0xFF));
-    webp.push_back(static_cast<uint8_t>((cH >> 16) & 0xFF));
-
-    // VP8 chunk (bitstream comes before EXIF)
-    writeU16LE(webp, 0x5056); // 'VP'
-    writeU16LE(webp, 0x2038); // '8 '
-    writeU32LE(webp, 10);
-    uint32_t frameTag = (0) | (0 << 1) | (1 << 4);
-    webp.push_back(static_cast<uint8_t>(frameTag & 0xFF));
-    webp.push_back(static_cast<uint8_t>((frameTag >> 8) & 0xFF));
-    webp.push_back(static_cast<uint8_t>((frameTag >> 16) & 0xFF));
-    webp.push_back(0x9D);
-    webp.push_back(0x01);
-    webp.push_back(0x2A);
-    uint16_t wTag = static_cast<uint16_t>(width & 0x3FFF);
-    webp.push_back(static_cast<uint8_t>(wTag & 0xFF));
-    webp.push_back(static_cast<uint8_t>((wTag >> 8) & 0xFF));
-    uint16_t hTag = static_cast<uint16_t>(height & 0x3FFF);
-    webp.push_back(static_cast<uint8_t>(hTag & 0xFF));
-    webp.push_back(static_cast<uint8_t>((hTag >> 8) & 0xFF));
-
-    if (metadata) {
-        std::vector<uint8_t> exif = buildExifPayload(*metadata);
-        const uint8_t* tiffPayload = exif.data() + 6;
-        size_t tiffSize = exif.size() - 6;
-
-        writeU16LE(webp, 0x5845); // 'EX'
-        writeU16LE(webp, 0x4649); // 'IF'
-        writeU32LE(webp, static_cast<uint32_t>(tiffSize));
-        webp.insert(webp.end(), tiffPayload, tiffPayload + tiffSize);
-        if (tiffSize % 2 != 0) webp.push_back(0);
-    }
-
-    uint32_t totalRiff = static_cast<uint32_t>(webp.size() - 8);
-    webp[4] = static_cast<uint8_t>(totalRiff & 0xFF);
-    webp[5] = static_cast<uint8_t>((totalRiff >> 8) & 0xFF);
-    webp[6] = static_cast<uint8_t>((totalRiff >> 16) & 0xFF);
-    webp[7] = static_cast<uint8_t>((totalRiff >> 24) & 0xFF);
-
-    return safeAtomicWrite(filePath, [&](std::ofstream& out) {
-        out.write(reinterpret_cast<const char*>(webp.data()), webp.size());
-        return out.good();
-    });
+    (void)filePath;
+    (void)rgbData;
+    (void)width;
+    (void)height;
+    (void)quality;
+    (void)metadata;
+    std::cerr << "[ImageWriter] WebP export is unavailable in this build (LIGHT_RUMOR_ENABLE_WEBP is disabled)." << std::endl;
+    return false;
 #endif
 }
 

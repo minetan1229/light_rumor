@@ -18,7 +18,8 @@ void AstroAligner::detectStars(const std::vector<FloatRGBA>& frame,
     outStars.clear();
     if (frame.empty() || width <= 4 || height <= 4) return;
 
-    const size_t total = static_cast<size_t>(width) * height;
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (frame.size() < total) return;
 
     // 1. Estimate background level and noise floor
     // Subsample pixels to estimate sky background mean and standard deviation
@@ -261,7 +262,8 @@ void AstroAligner::warpFrame(const std::vector<FloatRGBA>& inFrame,
                             const AffineTransform2D& transform,
                             std::vector<FloatRGBA>& outWarped) {
     if (inFrame.empty() || width <= 0 || height <= 0) return;
-    const size_t total = static_cast<size_t>(width) * height;
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (inFrame.size() < total) return;
     outWarped.assign(total, FloatRGBA(0.0f, 0.0f, 0.0f, 1.0f));
 
     #pragma omp parallel for
@@ -272,7 +274,8 @@ void AstroAligner::warpFrame(const std::vector<FloatRGBA>& inFrame,
             float sx = srcP.x;
             float sy = srcP.y;
 
-            if (sx < 0.0f || sx >= width - 1 || sy < 0.0f || sy >= height - 1) {
+            if (!(sx >= 0.0f && sx < static_cast<float>(width - 1) &&
+                  sy >= 0.0f && sy < static_cast<float>(height - 1))) {
                 continue;
             }
 

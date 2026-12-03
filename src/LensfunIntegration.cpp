@@ -263,6 +263,7 @@ void LensfunIntegration::applyVignettingCorrection(const FloatRGBA* src, FloatRG
 void LensfunIntegration::applyDefringe(const FloatRGBA* src, FloatRGBA* dst,
                                       int32_t width, int32_t height,
                                       float purpleStrength, float greenStrength) {
+    if (!src || !dst || width <= 0 || height <= 0) return;
     if (purpleStrength <= 0.0f && greenStrength <= 0.0f) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * width * height);
         return;

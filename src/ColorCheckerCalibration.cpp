@@ -1,3 +1,4 @@
+#include <array>
 #include "light_rumor/ColorCheckerCalibration.h"
 #include <cmath>
 #include <algorithm>
@@ -130,15 +131,14 @@ void ColorCheckerCalibration::labToRgb(const float lab[3], float& outR, float& o
 
 const ColorCheckerPatchData& ColorCheckerCalibration::getStandardPatch(int32_t patchIndex) {
     patchIndex = std::clamp(patchIndex, 0, 23);
-    static bool s_initialized = false;
-    static ColorCheckerPatchData s_patches[24];
-    if (!s_initialized) {
+    static const std::array<ColorCheckerPatchData, 24> s_patches = [] {
+        std::array<ColorCheckerPatchData, 24> arr{};
         for (int i = 0; i < 24; ++i) {
-            s_patches[i] = STANDARD_PATCHES[i];
-            labToRgb(s_patches[i].targetLab, s_patches[i].targetRgb[0], s_patches[i].targetRgb[1], s_patches[i].targetRgb[2]);
+            arr[i] = STANDARD_PATCHES[i];
+            labToRgb(arr[i].targetLab, arr[i].targetRgb[0], arr[i].targetRgb[1], arr[i].targetRgb[2]);
         }
-        s_initialized = true;
-    }
+        return arr;
+    }();
     return s_patches[patchIndex];
 }
 
@@ -213,6 +213,7 @@ bool ColorCheckerCalibration::samplePatches(const std::vector<FloatRGBA>& frame,
                                            const ChartCorners& corners,
                                            std::vector<ColorCheckerPatchData>& outPatches) {
     if (frame.empty() || width <= 0 || height <= 0) return false;
+    if (frame.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) return false;
 
     outPatches.resize(24);
 
