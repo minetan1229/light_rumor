@@ -193,18 +193,31 @@ fun ColorWaveformView(
                     }
                 }
 
-                // IRE Scale HUD Readouts (Left side)
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(start = 6.dp, top = 3.dp, bottom = 3.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("100%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
-                    Text("70%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.accentAmber) // Skin
-                    Text("50%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
-                    Text("18%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textSecondary) // 18% Gray
-                    Text("0%", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.textTertiary)
+                // IRE Scale HUD Readouts (Left side, hidden in Histogram mode)
+                if (mode != 2) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(start = 6.dp, top = 3.dp, bottom = 3.dp)
+                    ) {
+                        val usableH = (maxHeight - 12.dp).coerceAtLeast(0.dp)
+                        val marks = listOf(
+                            Triple("100%", 0.00f, colors.textTertiary),
+                            Triple("70%", 0.30f, colors.accentAmber),
+                            Triple("50%", 0.50f, colors.textTertiary),
+                            Triple("18%", 0.82f, colors.textSecondary),
+                            Triple("0%", 1.00f, colors.textTertiary)
+                        )
+                        marks.forEach { (label, fraction, tintColor) ->
+                            Text(
+                                text = label,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = tintColor,
+                                modifier = Modifier.offset(y = usableH * fraction)
+                            )
+                        }
+                    }
                 }
             }
         }

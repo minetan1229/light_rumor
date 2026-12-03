@@ -382,6 +382,9 @@ fun CropRotateScreen(
         )
 
         // Interactive Horizon Drag Gesture Surface (Visible when Ruler Tool is Active)
+        val latestParamsState = rememberUpdatedState(params)
+        val latestOnParamsChange = rememberUpdatedState(onParamsChange)
+        val latestOnParamsChangeFinished = rememberUpdatedState(onParamsChangeFinished)
         if (isRulerActive) {
             Box(
                 modifier = Modifier
@@ -411,8 +414,9 @@ fun CropRotateScreen(
                                     val measuredTilt = Math.toDegrees(atan2(normDy.toDouble(), normDx.toDouble())).toFloat()
                                     val counterAngle = (-measuredTilt).coerceIn(-45.0f, 45.0f)
                                     hapticManager?.performZeroSnap()
-                                    onParamsChange(params.copy(geometry = geom.copy(rotationDegrees = counterAngle)))
-                                    onParamsChangeFinished?.invoke()
+                                    val latestP = latestParamsState.value
+                                    latestOnParamsChange.value(latestP.copy(geometry = latestP.geometry.copy(rotationDegrees = counterAngle)))
+                                    latestOnParamsChangeFinished.value?.invoke()
                                 }
                                 isRulerActive = false
                             }

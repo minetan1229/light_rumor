@@ -47,7 +47,7 @@ fun DevelopStudioScreen(
         photoItem.maskLayers = maskLayers
         onBack(devParams, maskLayers)
     }
-    var hoverPreviewParams by remember { mutableStateOf<DevelopmentParams?>(null) }
+    var hoverPreviewParams by remember(photoItem.uri) { mutableStateOf<DevelopmentParams?>(null) }
     var compareMode by remember { mutableStateOf(CompareMode.Off) }
     var waveformSize by remember { mutableStateOf(WaveformSize.MINIMIZED) }
 
@@ -55,10 +55,10 @@ fun DevelopStudioScreen(
     var studioMode by remember { mutableStateOf(StudioMode.Develop) }
     var presetBaseParams by remember(photoItem.uri) { mutableStateOf<DevelopmentParams?>(null) }
     val historyManager = remember(photoItem.uri) { HistoryManager(devParams, maskLayers) }
-    var selectedMaskIndex by remember { mutableStateOf(0) }
+    var selectedMaskIndex by remember(photoItem.uri) { mutableStateOf(0) }
 
     // Active Precision Dial state
-    var dialState by remember {
+    var dialState by remember(photoItem.uri) {
         mutableStateOf<DialConfig?>(null)
     }
 
@@ -199,12 +199,15 @@ fun DevelopStudioScreen(
                         developedBitmap = originalBitmap, // Reactively modified in real time via ColorFilter
                         compareMode = compareMode,
                         onCompareModeChange = { compareMode = it },
-                        geometry = devParams.geometry,
+                        geometry = activeParams.geometry,
                         params = activeParams,
                         maskLayers = maskLayers,
                         selectedMaskIndex = selectedMaskIndex,
                         isMaskMode = (studioMode == StudioMode.Masks),
-                        onMaskLayersChange = { maskLayers = it },
+                        onMaskLayersChange = { updatedMasks ->
+                            maskLayers = updatedMasks
+                            historyManager.recordState("マスク編集", devParams, updatedMasks)
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
 
