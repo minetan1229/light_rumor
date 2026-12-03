@@ -90,16 +90,20 @@ bool decodeTiffDngInternal(const uint8_t* data, size_t size,
         uint16_t tag = readU16(entry, le);
         uint16_t type = readU16(entry + 2, le);
         uint32_t count = readU32(entry + 4, le);
-        uint32_t val = (type == 3) ? readU16(entry + 8, le) : readU32(entry + 8, le);
+        uint32_t val = (type == 3 && count <= 2) ? readU16(entry + 8, le) : readU32(entry + 8, le);
 
         if (tag == 0x0100) width = val;
         else if (tag == 0x0101) height = val;
         else if (tag == 0x0102) {
             if (count == 1) bitsPerSample = val;
+            else if (count == 2) bitsPerSample = readU16(entry + 8, le);
             else if (static_cast<size_t>(val) + 2 <= size) bitsPerSample = readU16(data + val, le);
         }
         else if (tag == 0x0103) compression = val;
-        else if (tag == 0x0111) stripOffset = val;
+        else if (tag == 0x0111) {
+            if (count > 1) return false;
+            stripOffset = val;
+        }
         else if (tag == 0x0115) samplesPerPixel = val;
     }
 
@@ -127,7 +131,7 @@ bool decodeTiffDngInternal(const uint8_t* data, size_t size,
                 float b = static_cast<float>(readU16(src + (i * samplesPerPixel + 2) * 2, le)) / 65535.0f;
                 outLinearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
             } else {
-                float v = static_cast<float>(readU16(src + i * 2, le)) / 65535.0f;
+                float v = static_cast<float>(readU16(src + (i * samplesPerPixel) * 2, le)) / 65535.0f;
                 outLinearBuffer[i] = FloatRGBA(v, v, v, 1.0f);
             }
         }
@@ -139,7 +143,7 @@ bool decodeTiffDngInternal(const uint8_t* data, size_t size,
                 float b = static_cast<float>(src[i * samplesPerPixel + 2]) / 255.0f;
                 outLinearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
             } else {
-                float v = static_cast<float>(src[i]) / 255.0f;
+                float v = static_cast<float>(src[i * samplesPerPixel]) / 255.0f;
                 outLinearBuffer[i] = FloatRGBA(v, v, v, 1.0f);
             }
         }
@@ -184,21 +188,34 @@ bool RawDecoder::openFile(const std::string& filePath) {
             ret = m_impl->rawProcessor.dcraw_process();
             if (ret == LIBRAW_SUCCESS) {
                 libraw_processed_image_t* image = m_impl->rawProcessor.dcraw_make_mem_image(&ret);
-                if (image && image->type == LIBRAW_IMAGE_BITMAP) {
+                if (image && image->type == LIBRAW_IMAGE_BITMAP && image->bits == 16 &&
+                    (image->colors == 3 || image->colors == 1)) {
+                    const size_t totalPixels = static_cast<size_t>(image->width) * static_cast<size_t>(image->height);
+                    const size_t requiredBytes = totalPixels * static_cast<size_t>(image->colors) * sizeof(uint16_t);
+                    if (image->data_size < requiredBytes) {
+                        LibRaw::dcraw_clear_mem(image);
+                        return false;
+                    }
                     m_width = image->width;
                     m_height = image->height;
                     m_rawWidth = m_width;
                     m_rawHeight = m_height;
 
-                    const size_t totalPixels = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
                     m_linearBuffer.resize(totalPixels);
                     const uint16_t* src16 = reinterpret_cast<const uint16_t*>(image->data);
 
-                    for (size_t i = 0; i < totalPixels; ++i) {
-                        float r = static_cast<float>(src16[i * 3 + 0]) / 65535.0f;
-                        float g = static_cast<float>(src16[i * 3 + 1]) / 65535.0f;
-                        float b = static_cast<float>(src16[i * 3 + 2]) / 65535.0f;
-                        m_linearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
+                    if (image->colors == 3) {
+                        for (size_t i = 0; i < totalPixels; ++i) {
+                            float r = static_cast<float>(src16[i * 3 + 0]) / 65535.0f;
+                            float g = static_cast<float>(src16[i * 3 + 1]) / 65535.0f;
+                            float b = static_cast<float>(src16[i * 3 + 2]) / 65535.0f;
+                            m_linearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
+                        }
+                    } else {
+                        for (size_t i = 0; i < totalPixels; ++i) {
+                            float v = static_cast<float>(src16[i]) / 65535.0f;
+                            m_linearBuffer[i] = FloatRGBA(v, v, v, 1.0f);
+                        }
                     }
 
                     LibRaw::dcraw_clear_mem(image);
@@ -257,21 +274,34 @@ bool RawDecoder::openBuffer(const uint8_t* data, size_t size) {
             ret = m_impl->rawProcessor.dcraw_process();
             if (ret == LIBRAW_SUCCESS) {
                 libraw_processed_image_t* image = m_impl->rawProcessor.dcraw_make_mem_image(&ret);
-                if (image && image->type == LIBRAW_IMAGE_BITMAP) {
+                if (image && image->type == LIBRAW_IMAGE_BITMAP && image->bits == 16 &&
+                    (image->colors == 3 || image->colors == 1)) {
+                    const size_t totalPixels = static_cast<size_t>(image->width) * static_cast<size_t>(image->height);
+                    const size_t requiredBytes = totalPixels * static_cast<size_t>(image->colors) * sizeof(uint16_t);
+                    if (image->data_size < requiredBytes) {
+                        LibRaw::dcraw_clear_mem(image);
+                        return false;
+                    }
                     m_width = image->width;
                     m_height = image->height;
                     m_rawWidth = m_width;
                     m_rawHeight = m_height;
 
-                    const size_t totalPixels = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
                     m_linearBuffer.resize(totalPixels);
                     const uint16_t* src16 = reinterpret_cast<const uint16_t*>(image->data);
 
-                    for (size_t i = 0; i < totalPixels; ++i) {
-                        float r = static_cast<float>(src16[i * 3 + 0]) / 65535.0f;
-                        float g = static_cast<float>(src16[i * 3 + 1]) / 65535.0f;
-                        float b = static_cast<float>(src16[i * 3 + 2]) / 65535.0f;
-                        m_linearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
+                    if (image->colors == 3) {
+                        for (size_t i = 0; i < totalPixels; ++i) {
+                            float r = static_cast<float>(src16[i * 3 + 0]) / 65535.0f;
+                            float g = static_cast<float>(src16[i * 3 + 1]) / 65535.0f;
+                            float b = static_cast<float>(src16[i * 3 + 2]) / 65535.0f;
+                            m_linearBuffer[i] = FloatRGBA(r, g, b, 1.0f);
+                        }
+                    } else {
+                        for (size_t i = 0; i < totalPixels; ++i) {
+                            float v = static_cast<float>(src16[i]) / 65535.0f;
+                            m_linearBuffer[i] = FloatRGBA(v, v, v, 1.0f);
+                        }
                     }
 
                     LibRaw::dcraw_clear_mem(image);

@@ -16,7 +16,8 @@ void FocusStacker::computeSharpnessMap(const std::vector<FloatRGBA>& frame,
                                       int32_t windowRadius,
                                       std::vector<float>& outSharpness) {
     if (frame.empty() || width <= 0 || height <= 0) return;
-    const size_t total = static_cast<size_t>(width) * height;
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (frame.size() < total) return;
     outSharpness.assign(total, 0.0f);
 
     std::vector<float> ml(total, 0.0f);
@@ -63,7 +64,9 @@ bool FocusStacker::stackFocus(const std::vector<std::vector<FloatRGBA>>& frames,
                               std::vector<FloatRGBA>& outPanFocus) {
     if (frames.empty() || width <= 0 || height <= 0) return false;
     const size_t numFrames = frames.size();
+    const size_t requiredPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
     if (numFrames == 1) {
+        if (frames[0].size() < requiredPixels) return false;
         outPanFocus = frames[0];
         return true;
     }

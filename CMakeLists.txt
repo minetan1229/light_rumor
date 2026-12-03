@@ -183,6 +183,13 @@ if(NOT ANDROID)
     )
     target_link_libraries(light_rumor_phase6_test ${DESKTOP_EXTRA_LIBS})
 
+    # Regression tests
+    add_executable(light_rumor_regression_test
+        test/regression_test.cpp
+        ${LIGHT_RUMOR_CORE_SOURCES}
+    )
+    target_link_libraries(light_rumor_regression_test ${DESKTOP_EXTRA_LIBS})
+
     # Compatibility aliases
     add_custom_target(apex_phase1_test DEPENDS light_rumor_phase1_test)
     add_custom_target(apex_phase2_test DEPENDS light_rumor_phase2_test)
@@ -199,5 +206,6 @@ if(NOT ANDROID)
     add_test(NAME phase4_test COMMAND light_rumor_phase4_test)
     add_test(NAME phase5_test COMMAND light_rumor_phase5_test)
     add_test(NAME phase6_test COMMAND light_rumor_phase6_test)
+    add_test(NAME regression_test COMMAND light_rumor_regression_test)
 endif()
 

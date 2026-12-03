@@ -20,8 +20,8 @@ static const auto s_expTable = []() {
 }();
 
 inline float fastExp(float x) {
+    if (!std::isfinite(x) || x >= 16.0f) return 0.0f;
     if (x <= 0.0f) return 1.0f;
-    if (x >= 16.0f) return 0.0f;
     size_t idx = static_cast<size_t>(x * (512.0f / 16.0f));
     return s_expTable[std::min(idx, size_t(511))];
 }
@@ -43,6 +43,7 @@ bool DenoiseEngine::init() {
 void DenoiseEngine::applyLuminanceNR(const FloatRGBA* src, FloatRGBA* dst,
                                      int32_t width, int32_t height,
                                      float strength, float detail, float contrast) {
+    if (!src || !dst || width <= 0 || height <= 0) return;
     if (strength <= 0.0f) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * static_cast<size_t>(width) * height);
         return;
@@ -117,6 +118,7 @@ void DenoiseEngine::applyLuminanceNR(const FloatRGBA* src, FloatRGBA* dst,
 void DenoiseEngine::applyChromaNR(const FloatRGBA* src, FloatRGBA* dst,
                                   int32_t width, int32_t height,
                                   float strength, float detail, float smoothness) {
+    if (!src || !dst || width <= 0 || height <= 0) return;
     if (strength <= 0.0f) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * static_cast<size_t>(width) * height);
         return;
@@ -231,6 +233,7 @@ void DenoiseEngine::applySharpening(const FloatRGBA* src, FloatRGBA* dst,
                                     int32_t width, int32_t height,
                                     float amount, float radius, float detail,
                                     float masking, bool previewMask) {
+    if (!src || !dst || width <= 0 || height <= 0) return;
     if (amount <= 0.0f && !previewMask) {
         std::memcpy(dst, src, sizeof(FloatRGBA) * static_cast<size_t>(width) * height);
         return;
@@ -258,7 +261,8 @@ void DenoiseEngine::applySharpening(const FloatRGBA* src, FloatRGBA* dst,
     #pragma omp parallel for schedule(static)
     for (int32_t y = 0; y < height; ++y) {
         // radius スケールを使った広い近傍サンプリング（半径1または2に丸める）
-        int32_t r1 = std::clamp(static_cast<int32_t>(std::round(radiusScale)), 1, std::min(width / 2, height / 2));
+        int32_t maxR = std::max<int32_t>(1, std::min(width / 2, height / 2));
+        int32_t r1 = std::clamp(static_cast<int32_t>(std::round(radiusScale)), 1, maxR);
         int32_t yPrev1 = std::clamp(y - r1, 0, height - 1);
         int32_t yNext1 = std::clamp(y + r1, 0, height - 1);
         const float* rowPrev = &luma[yPrev1 * width];

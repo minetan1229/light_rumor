@@ -73,7 +73,8 @@ bool SoftProofingEngine::applySoftProof(const std::vector<FloatRGBA>& inPixels,
                                        std::vector<FloatRGBA>& outProofPixels,
                                        std::vector<float>& outGamutMask) {
     if (inPixels.empty() || width <= 0 || height <= 0) return false;
-    const size_t total = static_cast<size_t>(width) * height;
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (inPixels.size() < total) return false;
 
     outProofPixels.resize(total);
     outGamutMask.assign(total, 0.0f);

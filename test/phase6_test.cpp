@@ -511,8 +511,12 @@ bool testSoftProofingAndMasterExport() {
     // Recipe B: Ultra-Quality WebP
     std::vector<uint8_t> rgb8(width * height * 3, 128);
     bool webpOk = lightrumor::ImageWriter::writeWebP(webpPath, rgb8.data(), width, height, 95, &meta);
+#ifdef LIGHT_RUMOR_ENABLE_WEBP
     LR_TEST_ASSERT(webpOk, "Failed to write WebP.");
     LR_TEST_ASSERT(std::filesystem::exists(webpPath), "WebP file does not exist.");
+#else
+    LR_TEST_ASSERT(!webpOk, "writeWebP must fail cleanly when LIGHT_RUMOR_ENABLE_WEBP is disabled.");
+#endif
 
     // Recipe C: SNS JPEG with Exif Metadata Watermark
     int outW = width;
@@ -540,7 +544,9 @@ bool testSoftProofingAndMasterExport() {
 
     std::cout << "  ✓ Multi-Export Parallel Recipes Generated:\n";
     std::cout << "    - [1] 16-bit Master TIFF (AdobeRGB): " << tiffPath << " (" << std::filesystem::file_size(tiffPath) << " bytes)\n";
-    std::cout << "    - [2] Web Master WebP (sRGB):        " << webpPath << " (" << std::filesystem::file_size(webpPath) << " bytes)\n";
+    if (webpOk && std::filesystem::exists(webpPath)) {
+        std::cout << "    - [2] Web Master WebP (sRGB):        " << webpPath << " (" << std::filesystem::file_size(webpPath) << " bytes)\n";
+    }
     std::cout << "    - [3] SNS Watermarked JPEG (2048px): " << jpegPath << " (" << std::filesystem::file_size(jpegPath) << " bytes)\n";
     std::cout << "    - [4] Linear DNG (TIFF-EP Raw):      " << dngPath << " (" << std::filesystem::file_size(dngPath) << " bytes)\n";
 

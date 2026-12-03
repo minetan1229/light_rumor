@@ -199,10 +199,14 @@ bool TetherManager::updateCameraSetting(const std::string& paramName, double val
 
 bool TetherManager::triggerRemoteShutter() {
     if (!isConnected()) return false;
-
+    std::string model;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        model = m_impl->settings.cameraModel;
+    }
     // Simulate sending PTP INITIATE_CAPTURE opcode (0x100E)
-    std::cout << "[TetherManager] Sent PTP InitiateCapture (0x100E) to " 
-              << m_impl->settings.cameraModel << std::endl;
+    std::cout << "[TetherManager] Sent PTP InitiateCapture (0x100E) to "
+              << model << std::endl;
     return true;
 }
 
