@@ -142,30 +142,38 @@ fun MaskLayerManager(
                                     },
                                     onToggleVisible = {
                                         val updated = maskLayers.toMutableList()
-                                        updated[index] = layer.copy(enabled = !layer.enabled)
-                                        onLayersChange(updated)
+                                        if (index in updated.indices) {
+                                            updated[index] = updated[index].copy(enabled = !updated[index].enabled)
+                                            onLayersChange(updated)
+                                        }
                                     },
                                     onToggleInvert = {
                                         val updated = maskLayers.toMutableList()
-                                        updated[index] = layer.copy(inverted = !layer.inverted)
-                                        onLayersChange(updated)
+                                        if (index in updated.indices) {
+                                            updated[index] = updated[index].copy(inverted = !updated[index].inverted)
+                                            onLayersChange(updated)
+                                        }
                                     },
                                     onBooleanOpChange = { newOp ->
                                         val updated = maskLayers.toMutableList()
-                                        updated[index] = layer.copy(booleanOp = newOp)
-                                        onLayersChange(updated)
+                                        if (index in updated.indices) {
+                                            updated[index] = updated[index].copy(booleanOp = newOp)
+                                            onLayersChange(updated)
+                                        }
                                     },
                                     onDelete = {
                                         val isSelectedDeleted = (index == selectedLayerIndex)
                                         val updated = maskLayers.toMutableList()
-                                        updated.removeAt(index)
-                                        onLayersChange(updated)
-                                        if (updated.isEmpty()) {
-                                            onSelectLayer(0)
-                                        } else if (isSelectedDeleted) {
-                                            onSelectLayer(maxOf(0, index - 1))
-                                        } else if (index < selectedLayerIndex) {
-                                            onSelectLayer(selectedLayerIndex - 1)
+                                        if (index in updated.indices) {
+                                            updated.removeAt(index)
+                                            onLayersChange(updated)
+                                            if (updated.isEmpty()) {
+                                                onSelectLayer(0)
+                                            } else if (isSelectedDeleted) {
+                                                onSelectLayer(maxOf(0, index - 1))
+                                            } else if (index < selectedLayerIndex) {
+                                                onSelectLayer(selectedLayerIndex - 1)
+                                            }
                                         }
                                     }
                                 )
@@ -351,12 +359,7 @@ private fun MaskLayerRow(
                     .background(colors.surface, RoundedCornerShape(2.dp))
                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(2.dp))
                     .clickable {
-                        val nextOp = when (layer.booleanOp) {
-                            BooleanOp.REPLACE -> BooleanOp.UNION
-                            BooleanOp.UNION -> BooleanOp.SUBTRACT
-                            BooleanOp.SUBTRACT -> BooleanOp.INTERSECT
-                            BooleanOp.INTERSECT -> BooleanOp.UNION
-                        }
+                        val nextOp = nextMaskBooleanOp(layer.booleanOp)
                         onBooleanOpChange(nextOp)
                     }
                     .padding(horizontal = 6.dp, vertical = 3.dp)
@@ -387,4 +390,12 @@ private fun MaskLayerRow(
             }
         }
     }
+}
+
+
+internal fun nextMaskBooleanOp(current: BooleanOp): BooleanOp = when (current) {
+    BooleanOp.REPLACE -> BooleanOp.UNION
+    BooleanOp.UNION -> BooleanOp.SUBTRACT
+    BooleanOp.SUBTRACT -> BooleanOp.INTERSECT
+    BooleanOp.INTERSECT -> BooleanOp.REPLACE
 }

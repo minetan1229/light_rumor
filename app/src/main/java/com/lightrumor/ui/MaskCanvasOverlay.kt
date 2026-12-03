@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -260,6 +261,14 @@ fun MaskGestureOverlay(
     onLayersUpdate: (List<MaskLayerState>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val latestLayers = rememberUpdatedState(localMaskLayers)
+    val latestSelectedIdx = rememberUpdatedState(selectedMaskIndex)
+    val latestZoom = rememberUpdatedState(zoomScale)
+    val latestPan = rememberUpdatedState(panOffset)
+    val latestBitmap = rememberUpdatedState(activeBitmap)
+    val latestOnZoomPanChange = rememberUpdatedState(onZoomPanChange)
+    val latestOnLayersUpdate = rememberUpdatedState(onLayersUpdate)
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -272,15 +281,16 @@ fun MaskGestureOverlay(
 
                     val totalW = size.width.toFloat()
                     val totalH = size.height.toFloat()
-                    val imgW = (activeBitmap?.width ?: 1).toFloat()
-                    val imgH = (activeBitmap?.height ?: 1).toFloat()
+                    val safeBmp = latestBitmap.value?.takeIf { !it.isRecycled }
+                    val imgW = (safeBmp?.width ?: 1).toFloat()
+                    val imgH = (safeBmp?.height ?: 1).toFloat()
                     val fitted = calculateFittedRect(totalW, totalH, imgW, imgH)
 
                     // スクリーン座標から写真正規化座標 (0..1) への変換
                     fun screenToNorm(pos: Offset): Offset =
-                        screenToNormalizedPhoto(pos, totalW, totalH, fitted, zoomScale, panOffset)
+                        screenToNormalizedPhoto(pos, totalW, totalH, fitted, latestZoom.value, latestPan.value)
 
-                    val layer = localMaskLayers.getOrNull(selectedMaskIndex) ?: return@awaitEachGesture
+                    val layer = latestLayers.value.getOrNull(latestSelectedIdx.value) ?: return@awaitEachGesture
                     var draggingTarget = MaskDragTarget.NONE
                     val initialNorm = screenToNorm(firstDown.position)
 
@@ -291,7 +301,7 @@ fun MaskGestureOverlay(
                                 centerX = layer.radialCenterX,
                                 centerY = layer.radialCenterY,
                                 radiusX = layer.radialRadiusX,
-                                zoomScale = zoomScale
+                                zoomScale = latestZoom.value
                             )
                         }
                         MaskType.LINEAR_GRADIENT -> {
@@ -335,10 +345,10 @@ fun MaskGestureOverlay(
 
                             if (prevSpan > 0f) {
                                 val zoomFactor = span / prevSpan
-                                val newScale = (zoomScale * zoomFactor).coerceIn(1.0f, 6.0f)
+                                val newScale = (latestZoom.value * zoomFactor).coerceIn(1.0f, 6.0f)
                                 val panDelta = centroid - prevCentroid
-                                val newPan = clampOffset(panOffset + panDelta, newScale, totalW, totalH)
-                                onZoomPanChange(newScale, newPan)
+                                val newPan = clampOffset(latestPan.value + panDelta, newScale, totalW, totalH)
+                                latestOnZoomPanChange.value(newScale, newPan)
                             }
                             prevCentroid = centroid
                             prevSpan = span
@@ -380,45 +390,51 @@ fun MaskGestureOverlay(
                                     }
                                     MaskType.RADIAL_GRADIENT -> {
                                         val prevNorm = screenToNorm(prevSinglePos)
-                                        val dnx = norm.x - prevNorm.x
-                                        val dny = norm.y - prevNorm.y
-                                        val updated = localMaskLayers.mapIndexed { idx, l ->
-                                            if (idx == selectedMaskIndex) {
-                                                if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
-                                                    l.copy(
-                                                        radialCenterX = (l.radialCenterX + dnx).coerceIn(0.02f, 0.98f),
-                                                        radialCenterY = (l.radialCenterY + dny).coerceIn(0.02f, 0.98f)
-                                                    )
-                                                } else {
-                                                    l.copy(
-                                                        radialRadiusX = (l.radialRadiusX + dnx).coerceIn(0.05f, 0.85f),
-                                                        radialRadiusY = (l.radialRadiusY + dnx).coerceIn(0.05f, 0.85f)
-                                                    )
-                                                }
-                                            } else l
+                                        if (draggingTarget != MaskDragTarget.NONE) {
+                                            val dnx = norm.x - prevNorm.x
+                                            val dny = norm.y - prevNorm.y
+                                            val curIdx = latestSelectedIdx.value
+                                            val updated = latestLayers.value.mapIndexed { idx, l ->
+                                                if (idx == curIdx) {
+                                                    if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
+                                                        l.copy(
+                                                            radialCenterX = (l.radialCenterX + dnx).coerceIn(0.02f, 0.98f),
+                                                            radialCenterY = (l.radialCenterY + dny).coerceIn(0.02f, 0.98f)
+                                                        )
+                                                    } else {
+                                                        l.copy(
+                                                            radialRadiusX = (l.radialRadiusX + dnx).coerceIn(0.05f, 0.85f),
+                                                            radialRadiusY = (l.radialRadiusY + dny).coerceIn(0.05f, 0.85f)
+                                                        )
+                                                    }
+                                                } else l
+                                            }
+                                            latestOnLayersUpdate.value(updated)
                                         }
-                                        onLayersUpdate(updated)
                                     }
                                     MaskType.LINEAR_GRADIENT -> {
-                                        val prevNorm = screenToNorm(prevSinglePos)
-                                        val dnx = norm.x - prevNorm.x
-                                        val dny = norm.y - prevNorm.y
-                                        val updated = localMaskLayers.mapIndexed { idx, l ->
-                                            if (idx == selectedMaskIndex) {
-                                                if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
-                                                    l.copy(
-                                                        linearStartX = (l.linearStartX + dnx).coerceIn(0.02f, 0.98f),
-                                                        linearStartY = (l.linearStartY + dny).coerceIn(0.02f, 0.98f)
-                                                    )
-                                                } else {
-                                                    l.copy(
-                                                        linearEndX = (l.linearEndX + dnx).coerceIn(0.02f, 0.98f),
-                                                        linearEndY = (l.linearEndY + dny).coerceIn(0.02f, 0.98f)
-                                                    )
-                                                }
-                                            } else l
+                                        if (draggingTarget != MaskDragTarget.NONE) {
+                                            val prevNorm = screenToNorm(prevSinglePos)
+                                            val dnx = norm.x - prevNorm.x
+                                            val dny = norm.y - prevNorm.y
+                                            val curIdx = latestSelectedIdx.value
+                                            val updated = latestLayers.value.mapIndexed { idx, l ->
+                                                if (idx == curIdx) {
+                                                    if (draggingTarget == MaskDragTarget.CENTER_OR_START) {
+                                                        l.copy(
+                                                            linearStartX = (l.linearStartX + dnx).coerceIn(0.02f, 0.98f),
+                                                            linearStartY = (l.linearStartY + dny).coerceIn(0.02f, 0.98f)
+                                                        )
+                                                    } else {
+                                                        l.copy(
+                                                            linearEndX = (l.linearEndX + dnx).coerceIn(0.02f, 0.98f),
+                                                            linearEndY = (l.linearEndY + dny).coerceIn(0.02f, 0.98f)
+                                                        )
+                                                    }
+                                                } else l
+                                            }
+                                            latestOnLayersUpdate.value(updated)
                                         }
-                                        onLayersUpdate(updated)
                                     }
                                     else -> {}
                                 }
@@ -429,20 +445,21 @@ fun MaskGestureOverlay(
 
                     // タッチ終了時: ブラシストロークの確定
                     if (!isMultiTouch && layer.type == MaskType.BRUSH && inProgressStrokes.isNotEmpty()) {
-                        val currentStrokes = layer.brushStrokes.toMutableList()
+                        val curIdx = latestSelectedIdx.value
+                        val curLayers = latestLayers.value
+                        val latestLayer = curLayers.getOrNull(curIdx) ?: layer
+                        val currentStrokes = latestLayer.brushStrokes.toMutableList()
                         currentStrokes.addAll(inProgressStrokes)
                         val mergedStrokes = if (currentStrokes.size > 1200) {
                             currentStrokes.takeLast(1200)
                         } else {
                             currentStrokes
                         }
-                        val updatedLayers = localMaskLayers.mapIndexed { idx, l ->
-                            if (idx == selectedMaskIndex) l.copy(brushStrokes = mergedStrokes) else l
+                        val updatedLayers = curLayers.mapIndexed { idx, l ->
+                            if (idx == curIdx) l.copy(brushStrokes = mergedStrokes) else l
                         }
-                        onLayersUpdate(updatedLayers)
+                        latestOnLayersUpdate.value(updatedLayers)
                         inProgressStrokes.clear()
-                    } else if (!isMultiTouch && layer.type != MaskType.BRUSH) {
-                        onLayersUpdate(localMaskLayers)
                     }
                 }
             }
@@ -492,7 +509,7 @@ fun MaskFloatingHud(
                 .padding(horizontal = 8.dp, vertical = 5.dp)
         ) {
             Text(
-                text = "表示: ",
+                text = "表示: ${maskDisplayMode.label}",
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 12.sp,
                 color = colors.accentAmber,
@@ -546,7 +563,7 @@ fun MaskFloatingHud(
                     .padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
                 Text(
-                    text = "太さ ",
+                    text = "太さ ${brushRadius.toInt()}",
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 12.sp,
                     color = colors.accentAmber,
