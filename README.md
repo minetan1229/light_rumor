@@ -52,9 +52,23 @@ AI任せの自動補正に頼らず、写真家自身が光と色彩を直感的
 
 最新バージョンのAPKは [Releases](https://github.com/minetan1229/light_rumor/releases/latest) からダウンロードできます。
 
-### ⬇️ [**light_rumor v1.3.0 をダウンロード (APK)**](https://github.com/minetan1229/light_rumor/releases/download/v1.3.0/light_rumor-v1.3.0.apk)
+### ⬇️ [**light_rumor v1.3.1 をダウンロード (APK)**](https://github.com/minetan1229/light_rumor/releases/download/v1.3.1/light_rumor-v1.3.1.apk)
 
-**最新バージョン: v1.3.0 更新内容**
+**最新バージョン: v1.3.1 更新内容（安定性・精度・品質監査修正）**
+- **C++ コア画像処理の安全性と画質精度の修正**:
+  - 高品質 JPEG 書き出し時のハフマン AC/DC クランプおよび ITU-T T.81 準拠の終端 1 パディング修正、TIFF/Linear DNG の 4GB オーバーフロー検知、Linear DNG `ColorMatrix1` の DNG 1.4 仕様準拠（XYZ → Linear sRGB）。
+  - モノクロ変換時の無彩色グレー輝度シフト解消、HDR リニア画素（`> 1.0`）の無調整時クリッピング防止、ローカルマスクの色温度符号・ハイライト方向・Clarity 負値化の修正、未知レンズへの誤プロファイル適用防止。
+  - 1px 端数タイルでのシャープネス `std::clamp` UB・NaN/Inf 変換 UB・各エンジンのバッファ長検証・スレッドセーフ初期化を強化。
+- **JNI・XMP・EXIF・履歴カタログ・バックグラウンド書き出しの堅牢化**:
+  - JNI 境界での保留例外クリア徹底、マスクストリーム解析の安全化、`processRawMultiRecipe` の `ExportFormat`/`ColorSpace` ID 不整合修正。
+  - XMP サイドカーの XML エスケープ/アンエスケープ・`$`/`\` 安全置換・アトミック書き込み・全名前空間補完、EXIF 2.32 日時正規化と `content://` フォールバック、履歴カタログの破損耐性・`NaN`/`Infinity` 耐性、`ExportService` の競合防止および API 35 `onTimeout` 実装。
+- **UI 操作性・プレビュー・マスク・波形モニターの修正**:
+  - マスク操作時のブラシ 2 画目消失・ピン移動巻き戻り・ズーム不能・HUD ラベル欠落を修正し、`BooleanOp` の `REPLACE` 復帰や `Bitmap.recycle()` / `hslBands` 境界クラッシュを防止。
+  - 色かぶり補正の青チャンネル反映、波形モニターの正確な IRE 目盛り配置（ヒストグラム時非表示）、モノクロ光学フィルターの選択同期と重み統一、スライダーのタップ時ステップ量子化、写真追加後のスワイプ・状態同期を改善。
+- **GPU コンピュートシェーダー・CI/ビルド基盤の改善**:
+  - 波形・幾何変換・フィールドスコープ・マスク・現像シェーダーの境界チェック・`std430` パディング・回転方向・ハイライト符号・`ColorSpace` 列挙値整合を修正し、CI で全シェーダーの `glslangValidator` 検証および Release APK ビルドを実行するよう更新。
+
+**過去のバージョン: v1.3.0 更新内容**
 - **8色HSLカラーミキサー & モノクロミキサーのリアルタイム反映（`BeforeAfterOverlay.kt`, `ColorWaveformView.kt`）**:
   - カラーミキサーで赤・橙・黄・緑・水色・青・紫・マゼンタの各色相・彩度・輝度、およびカメラプライマリキャリブレーションを操作した際、画面上の写真プレビューとリアルタイムRGB波形モニターに即時（60fps）反映されるようカラーフィルターマトリクス演算を抜本拡張。
   - モノクロミキサーにおいて、8色すべての重みが正確にRGB輝度寄与ベクトルへ射影合成されるよう修正。
